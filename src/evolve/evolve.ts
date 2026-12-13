@@ -355,6 +355,12 @@ const HOP_SECONDS = 2.5;
 
 /** While cold, the target point moves this many times faster -- out of the freeze. */
 const COLD_SPEEDUP = 3;
+/**
+ * Path mode: the share of each leg, centred on its midpoint, during which the
+ * world's edges are RESET. Was 0.8 (u 0.1..0.9); halved to 0.4 (u 0.3..0.7)
+ * on Dec 13 2026 because Reset edges were happening too often.
+ */
+export const PATH_RESET_SPAN = 0.4;
 /** Cold this long and the drift turns around, back toward where it was alive. */
 const COLD_TURN_SECONDS = 6;
 /**
@@ -647,7 +653,8 @@ export class Evolver {
    * The world's edge behaviour in force (path and breathe modes). Each
    * favorite's own at rest; RESET while travelling between favorites, because
    * particles respawned into the middle take up the incoming behaviour and
-   * help it form (Jensen's find, from Eggs).
+   * help it form (Jensen's find, from Eggs). In path mode only the middle
+   * `PATH_RESET_SPAN` of each leg resets (see `stepPath`).
    */
   private boundary: number = BC.WRAP;
   /**
@@ -1308,8 +1315,11 @@ export class Evolver {
     }
     this.w = leg.u;
     // Edges RESET through the middle of a leg; each favorite's own near it.
+    // HALVED Dec 13 2026 at Jensen's ask ("happening too often"): the reset
+    // window was the middle 80% of every leg (0.1..0.9) and is now the middle
+    // 40%, still centred on the leg's midpoint where the behaviour turns over.
     this.boundary =
-      leg.u > 0.1 && leg.u < 0.9
+      Math.abs(leg.u - 0.5) < PATH_RESET_SPAN / 2
         ? BC.RESET
         : leg.u < 0.5
           ? (leg.origin?.project ?? this.base!).world.boundaryConditions

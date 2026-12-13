@@ -347,6 +347,27 @@ test('path cold: never turns back, abandons or blames; it just hurries to the fa
   assert.deepEqual(chills(), [], 'and nobody was blamed for the cold');
 });
 
+test('path: edges reset only through the middle 40% of a leg, each favorite\'s own near it', () => {
+  const ev = new Evolver(seeded(67));
+  ev.settings.motion = 'path';
+  ev.settings.strideSeconds = 100;
+  const other = makeProject({ configs: project(1).configs, world: makeWorldSettings({ boundaryConditions: 0 }) });
+  ev.setPool([{ name: 'other', project: other, likes: 1 }]);
+  const start = makeProject({ configs: project(0).configs, world: makeWorldSettings({ boundaryConditions: 1 }) });
+  assert.ok(ev.start(start));
+  ev.setTemperature({ relative: 0.9, cold: false, coldFor: 0 });
+  const seen: number[] = [];
+  // One step is 1% of the leg, so seen[k] is the edges at u = (k + 1) / 100.
+  for (let f = 0; f < 99; f++) seen.push(ev.step(1)!.world.boundaryConditions);
+  assert.equal(seen[24], 1, 'the start\'s own edges at u=0.25 (reset under the old 0.1..0.9 window)');
+  assert.equal(seen[34], 2, 'reset at u=0.35');
+  assert.equal(seen[49], 2, 'reset at the midpoint');
+  assert.equal(seen[64], 2, 'reset at u=0.65');
+  assert.equal(seen[74], 0, 'the next favorite\'s own edges at u=0.75 (reset under the old window)');
+  const resets = seen.filter((b) => b === 2).length;
+  assert.ok(resets >= 38 && resets <= 42, `about 40% of the leg resets, half the old 80%: ${resets}`);
+});
+
 function famProject(rule: number, lateral: number, angle: number, axial: number) {
   return makeProject({
     configs: [
