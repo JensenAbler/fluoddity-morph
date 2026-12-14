@@ -16,6 +16,13 @@
  * THE WAY BACK is a small button in the bottom-right corner that fades out
  * after a moment and fades back in on any pointer movement or touch, plus
  * Escape. The canvas keeps receiving input, so pinch-zoom and pan still work.
+ *
+ * AT PAGE LOAD (`enter({ quiet: true })`, Dec 14 2026 at Jensen's ask) the
+ * corner buttons start already faded, so nothing at all is on screen until the
+ * first touch or pointer movement. And because the browser refuses fullscreen
+ * without a gesture, a refused request is retried on the first tap, click or
+ * key press. iPhone Safari has no element fullscreen, so there it stays the
+ * hidden-UI half only.
  */
 
 const STYLE_ID = 'fm-immersive-style';
@@ -106,6 +113,15 @@ export class Immersive {
     }
   };
   private wentFullscreen = false;
+  /** A fullscreen request is in flight; never stack a second one on it. */
+  private fullscreenPending = false;
+  /** Listening for the first gesture to retry a refused fullscreen request. */
+  private gestureArmed = false;
+  private readonly onGesture = (e: Event): void => {
+    // Escape is the way OUT; it must never be the thing that goes fullscreen.
+    if (e instanceof KeyboardEvent && e.key === 'Escape') return;
+    this.tryFullscreen();
+  };
 
   get isActive(): boolean {
     return this.active;
@@ -116,7 +132,12 @@ export class Immersive {
     else this.enter();
   }
 
-  enter(): void {
+  /**
+   * `quiet`: start with the corner buttons already faded, so the page opens on
+   * the picture alone. They come back on the first touch or pointer movement,
+   * exactly as they do after the usual idle fade.
+   */
+  enter(opts: { quiet?: boolean } = {}): void {
     if (this.active) return;
     this.ensureBuilt();
     this.active = true;
@@ -126,21 +147,69 @@ export class Immersive {
     window.addEventListener('touchstart', this.onActivity, { passive: true });
     window.addEventListener('keydown', this.onKey, true);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
-    this.wake();
-    // Real fullscreen where the browser offers it. Best effort: a refusal (or
-    // iPhone, which has no element fullscreen) leaves the hidden-UI mode alone.
-    this.wentFullscreen = false;
-    const root = document.documentElement;
-    if (document.fullscreenElement === null && typeof root.requestFullscreen === 'function') {
-      root
-        .requestFullscreen({ navigationUI: 'hide' })
-        .then(() => {
-          this.wentFullscreen = true;
-        })
-        .catch(() => {
-          /* hidden UI is still the point */
-        });
+    if (opts.quiet === true) {
+      // Same state the idle timer leaves them in. The buttons go from
+      // display:none straight to faded, so there is no fade-out to see.
+      this.exitButton?.classList.add('fm-idle');
+      this.marks?.classList.add('fm-idle');
+    } else {
+      this.wake();
     }
+    // Real fullscreen where the browser offers it. Best effort: a refusal (or
+    // iPhone, which has no element fullscreen) leaves the hidden-UI mode alone,
+    // and a refusal for want of a gesture is retried on the first one.
+    this.wentFullscreen = false;
+    this.tryFullscreen();
+  }
+
+  private tryFullscreen(): void {
+    const root = document.documentElement;
+    if (
+      !this.active ||
+      this.fullscreenPending ||
+      document.fullscreenElement !== null ||
+      typeof root.requestFullscreen !== 'function'
+    ) {
+      return;
+    }
+    this.fullscreenPending = true;
+    root
+      .requestFullscreen({ navigationUI: 'hide' })
+      .then(() => {
+        this.fullscreenPending = false;
+        this.disarmGesture();
+        // Left immersive while the request was in flight: undo it rather than
+        // strand the user in a fullscreen nothing will take them out of.
+        if (!this.active) {
+          void document.exitFullscreen().catch(() => {});
+          return;
+        }
+        this.wentFullscreen = true;
+      })
+      .catch(() => {
+        this.fullscreenPending = false;
+        // Hidden UI is still the point. Try again on the next gesture, which is
+        // what browsers require before they allow fullscreen.
+        if (this.active) this.armGesture();
+      });
+  }
+
+  private armGesture(): void {
+    if (this.gestureArmed) return;
+    this.gestureArmed = true;
+    // The events that carry user activation: a key, a mouse press (whose
+    // activation is still live at pointerup), and the end of a touch.
+    window.addEventListener('pointerup', this.onGesture, { passive: true });
+    window.addEventListener('touchend', this.onGesture, { passive: true });
+    window.addEventListener('keydown', this.onGesture);
+  }
+
+  private disarmGesture(): void {
+    if (!this.gestureArmed) return;
+    this.gestureArmed = false;
+    window.removeEventListener('pointerup', this.onGesture);
+    window.removeEventListener('touchend', this.onGesture);
+    window.removeEventListener('keydown', this.onGesture);
   }
 
   exit(): void {
@@ -152,6 +221,7 @@ export class Immersive {
     window.removeEventListener('touchstart', this.onActivity);
     window.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    this.disarmGesture();
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     if (this.wentFullscreen && document.fullscreenElement !== null) {

@@ -2192,6 +2192,15 @@ export class Panel {
     this.immersive.toggle();
   }
 
+  /**
+   * Enter immersive mode for page load: `quiet` starts the corner buttons
+   * already faded, so nothing is on screen until the first touch. See
+   * `Immersive.enter`.
+   */
+  enterImmersive(quiet = false): void {
+    this.immersive.enter({ quiet });
+  }
+
   showGuide(): void {
     this.splash.show('guide');
   }
@@ -2316,19 +2325,34 @@ export class Panel {
    * IN `finally`, so a calibration that threw or was cut short still hands over
    * a fresh simulation rather than a half-probed one.
    */
-  async calibrate(): Promise<void> {
+  async calibrate(opts: { silent?: boolean } = {}): Promise<void> {
     if (this.runCalibration === null || this.calibrating) return;
     this.calibrating = true;
-    this.splash.show(); // No-op when it is already up, as at startup.
-    this.splash.setLocked(true);
+    // **SILENT: THE FIRST VISIT, WITH NO WELCOME** (Dec 14 2026, at Jensen's
+    // ask: the page opens on the picture with nothing in front of it). Same
+    // run, same reset, no splash. The simulation is paused for the run exactly
+    // as the splash would have paused it, so the machine is measured under the
+    // same conditions and lands on the same settings as before.
+    const silent = opts.silent === true;
+    let pausedHere = false;
+    if (silent) {
+      pausedHere = !this.bus.status().paused;
+      if (pausedHere) this.bus.dispatch({ kind: 'togglePause' });
+    } else {
+      this.splash.show(); // No-op when it is already up, as at startup.
+      this.splash.setLocked(true);
+    }
     try {
       await this.runCalibration();
     } finally {
       // BEFORE the unlock, so the reset has landed by the time the splash can
       // be dismissed -- the user must never catch the tail of the probe run.
       this.bus.dispatch({ kind: 'reset' });
-      this.splash.setLocked(false);
+      if (!silent) this.splash.setLocked(false);
       this.splash.setStatus('');
+      // Resume only what this paused: someone may have paused on purpose
+      // meanwhile, and re-reading keeps a blind toggle from inverting that.
+      if (pausedHere && this.bus.status().paused) this.bus.dispatch({ kind: 'togglePause' });
       this.calibrating = false;
     }
   }

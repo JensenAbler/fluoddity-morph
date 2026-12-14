@@ -451,14 +451,21 @@ async function start(): Promise<void> {
   // only ever runs after construction has returned, so the binding is always
   // assigned by the time it is read.
   let panel: Panel | null = null;
-  // THE PAGE OPENS IN FULL SCREEN: immersive mode, every piece of UI hidden
-  // (the corner button or Escape brings it back; `?ui` opens with it showing).
-  // A first-visit splash comes first, and full screen follows when it closes,
-  // so a newcomer still gets the welcome. Real browser fullscreen needs a
-  // gesture, so at load this is the hidden-UI half; see `immersive.ts`.
+  // THE PAGE OPENS IN FULL SCREEN ON THE PICTURE ALONE: immersive mode, every
+  // piece of UI hidden, its corner buttons already faded until the first touch
+  // (the corner button or Escape brings the UI back; `?ui` opens with it
+  // showing). NO WELCOME, EVEN ON A FIRST VISIT -- Dec 14 2026, at Jensen's
+  // ask: the camera motion is the interface, so nothing should stand in front
+  // of it. Help > Welcome still opens it, and a `?splash=` link still opens its
+  // document with full screen following when it closes. Real browser
+  // fullscreen needs a gesture, so it follows on the first one; see
+  // `immersive.ts`.
   const immersiveAtStart = !params.has('ui');
-  const splashAtStart = (firstVisit || urlOptions.splash !== null) && !params.has('nosplash');
-  if (immersiveAtStart && !splashAtStart) queueMicrotask(() => panel?.toggleImmersive());
+  const splashAtStart = urlOptions.splash !== null && !params.has('nosplash');
+  if (immersiveAtStart && !splashAtStart) queueMicrotask(() => panel?.enterImmersive(true));
+  // ONE-SHOT: `onSplashClosed` fires on every close, including Help > Guide
+  // much later, and that must not throw the UI away under someone using it.
+  let immersiveAfterSplash = immersiveAtStart && splashAtStart;
   panel = params.has('nopanel')
     ? null
     : new Panel({
@@ -472,8 +479,7 @@ async function start(): Promise<void> {
         // pointing at the guide should land on the guide. `?nosplash` still
         // wins over both, because it exists for the screenshot comparison and a
         // link must not be able to put an overlay in front of that.
-        showSplash:
-          (firstVisit || urlOptions.splash !== null) && !params.has('nosplash'),
+        showSplash: splashAtStart,
         // **A FORCED WELCOME IS A NO-OP FOR A FIRST-TIME VISITOR**, who was
         // getting the welcome anyway -- so there is nothing to show afterwards
         // and nothing here has to special-case it. A forced GUIDE or CONTROLS
@@ -484,7 +490,10 @@ async function start(): Promise<void> {
         ...(urlOptions.splash !== null ? { splashVariant: urlOptions.splash } : {}),
         // The URL settings prompt waits for this. See `askForSettings`.
         onSplashClosed: () => {
-          if (immersiveAtStart) panel?.toggleImmersive();
+          if (immersiveAfterSplash) {
+            immersiveAfterSplash = false;
+            panel?.enterImmersive();
+          }
           void askForSettings();
         },
         // THE APP OPENS ON THE PICTURE. The panels are two 320px columns of
@@ -727,7 +736,11 @@ async function start(): Promise<void> {
   //
   // `void`: the prompt resolves whenever the user answers, and the frame loop
   // below must start regardless. Nothing after this awaits it.
-  if (panel !== null && !panel.splashVisible) void askForSettings();
+  //
+  // EXCEPT ON A FIRST VISIT, which now has no splash either: calibration is
+  // about to rewrite the world size and physics rate, so the prompt waits for
+  // it to finish (below, where calibration starts).
+  if (panel !== null && !panel.splashVisible && !firstVisit) void askForSettings();
 
   // --- input (Step 8) --------------------------------------------------------
   // Every listener lives in `ui/inputBinding.ts`; what comes back is a tracker
@@ -832,7 +845,18 @@ async function start(): Promise<void> {
   // `browserCheck.mjs` compares screenshots, and a run whose world size depends
   // on the runner's GPU would make every one of those comparisons meaningless.
   // It is handled at construction, by withholding `runCalibration` entirely.
-  if (firstVisit) void panel?.calibrate();
+  //
+  // **SILENT UNLESS A `?splash=` LINK PUT A SPLASH UP.** The first visit opens
+  // on the picture with no welcome, so the walk runs with nothing in front of
+  // it (paused, as the splash used to pause it). The URL settings prompt then
+  // follows, for the reason `askForSettings` gives; with a splash up it waits
+  // for the splash to close instead, as it always has.
+  if (firstVisit && panel !== null) {
+    const firstPanel = panel;
+    void firstPanel.calibrate({ silent: !splashAtStart }).then(() => {
+      if (!firstPanel.splashVisible) void askForSettings();
+    });
+  }
 
   const overlay = createDebugOverlay();
   // Per-pass GPU timings ride along with `?debug`; see passTimer.ts.
