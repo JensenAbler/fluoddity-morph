@@ -160,6 +160,7 @@ import {
 import { type Checkpoint, CheckpointStore } from './clipboardCommands.ts';
 import { MorphTimeline, startOf } from '../morph/morph.ts';
 import { Evolver } from '../evolve/evolve.ts';
+import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts';
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
@@ -405,6 +406,8 @@ export class Orchestrator implements CommandBus {
    * The pool persists in localStorage; everything else is session state.
    */
   private readonly evolver = new Evolver();
+  /** Cohort colour fade, held after Evolve stops. See `cohortFadeHold.ts`. */
+  private cohortFade = 0;
   /** Evolve's motion-driven play rate last frame; null = motion not in charge. */
   private lastMotionRate: number | null = null;
   /**
@@ -1085,6 +1088,7 @@ export class Orchestrator implements CommandBus {
     const at = sampleAt(schedule);
 
     const config = selectedConfig(this.project);
+    this.cohortFade = heldCohortFade(this.cohortFade, this.evolver.running, this.evolver.cohortColorMix);
     const frameState = {
       canvas: this.system.currentCanvasTexture(),
       canvasSize: this.system.canvasSize,
@@ -1111,8 +1115,9 @@ export class Orchestrator implements CommandBus {
       // diffs, and widening it to a three-valued mode would change the config
       // format for a value the third state cannot apply to.
       colorMode: config.colorByCohort ? 1 : 0,
-      // While evolving, colour-by-cohort FADES (see `Evolver.cohortColorMix`).
-      cohortColorFade: this.evolver.running ? 1 - this.evolver.cohortColorMix : 0,
+      // While evolving, colour-by-cohort FADES (see `Evolver.cohortColorMix`),
+      // and a stop HOLDS the fade where it was (see `cohortFadeHold.ts`).
+      cohortColorFade: this.cohortFade,
       // PARTICLES mode only -- TRAIL renders the canvas texture, which holds
       // velocity rather than cohort and cannot express a per-cohort dim at all.
       // See `CameraFrame.highlightedCohort`.
@@ -2520,7 +2525,11 @@ export class Orchestrator implements CommandBus {
     // method, and clearing on any project change at all would put the highlight
     // out whenever the user nudged an unrelated value -- which is the opposite
     // failure and just as confusing.
-    const cohortsBefore = selectedConfig(this.project).cohorts;
+    const configBefore = selectedConfig(this.project);
+    const cohortsBefore = configBefore.cohorts;
+    if (!this.evolver.running && releasesCohortFade(configBefore, selectedConfig(project))) {
+      this.cohortFade = 0;
+    }
 
     this.project = project;
     this.applyPhysics(project);
