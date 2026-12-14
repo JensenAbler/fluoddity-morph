@@ -134,7 +134,8 @@ export interface Preferences {
 
   /**
    * GLIDE: a particle that loses its push glides to rest (and lays no trail
-   * while gliding) instead of stopping dead. See entityUpdate.wgsl. On by default.
+   * while gliding) instead of stopping dead. See entityUpdate.wgsl. OFF by
+   * default since Dec 14 2026 (Jensen asked for it off).
    */
   readonly glide: boolean;
 
@@ -410,7 +411,7 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   // panels start hidden. Folding it to a button, or hiding it outright, are
   // both things they can then choose. See the interface.
   showPhysicsSlider: true,
-  glide: true,
+  glide: false,
   bloomEnabled: true,
   bloomThreshold: 0.2,
   bloomIntensity: 0.1,
