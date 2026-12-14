@@ -293,14 +293,45 @@ test('a record from before the calibration version counts as uncalibrated', () =
   assert.equal(isCalibrated(prefs), false);
 });
 
-test('calibrating under the current version sticks, and an older one does not', () => {
-  const current = loadPreferences(
-    fakeStorage(JSON.stringify({ calibrationVersion: CALIBRATION_VERSION })),
+test('what the retired first-visit test picked goes back to the defaults, once', () => {
+  const store = fakeStorage(
+    JSON.stringify({
+      calibrationVersion: 2,
+      physicsSteps: 1,
+      worldSize: 0.25,
+      bloomEnabled: false,
+      brightness: 3,
+    }),
   );
-  assert.equal(isCalibrated(current), true);
-  const stale = loadPreferences(
-    fakeStorage(JSON.stringify({ calibrationVersion: CALIBRATION_VERSION - 1 })),
+  const prefs = loadPreferences(store);
+  assert.equal(prefs.physicsSteps, DEFAULT_PREFERENCES.physicsSteps);
+  assert.equal(prefs.worldSize, DEFAULT_PREFERENCES.worldSize);
+  assert.equal(prefs.bloomEnabled, true);
+  assert.equal(prefs.brightness, 3);
+  assert.equal(prefs.calibrationVersion, CALIBRATION_VERSION);
+  // Written back, so a rate picked by hand later is left alone.
+  const saved = JSON.parse(store.value ?? '{}') as Record<string, unknown>;
+  assert.equal(saved.physicsSteps, DEFAULT_PREFERENCES.physicsSteps);
+  const later = loadPreferences(fakeStorage(JSON.stringify({ ...saved, physicsSteps: 12 })));
+  assert.equal(later.physicsSteps, 12);
+});
+
+test('a world size the first-visit test could not have picked is kept', () => {
+  const prefs = loadPreferences(
+    fakeStorage(JSON.stringify({ calibrationVersion: 1, worldSize: 0.8, bloomEnabled: false })),
   );
-  assert.equal(isCalibrated(stale), false);
+  assert.equal(prefs.worldSize, 0.8);
+  assert.equal(prefs.bloomEnabled, false);
+  assert.equal(prefs.physicsSteps, DEFAULT_PREFERENCES.physicsSteps);
+});
+
+test('a record at the current version is not touched', () => {
+  const prefs = loadPreferences(
+    fakeStorage(
+      JSON.stringify({ calibrationVersion: CALIBRATION_VERSION, physicsSteps: 1, worldSize: 0.25 }),
+    ),
+  );
+  assert.equal(prefs.physicsSteps, 1);
+  assert.equal(prefs.worldSize, 0.25);
   assert.equal(isCalibrated(DEFAULT_PREFERENCES), false);
 });

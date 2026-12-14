@@ -744,7 +744,8 @@ export class Panel {
     // item tomorrow.
     const send = (command: Command): void => {
       this.bus.dispatch(command);
-      if (command.kind === 'resetPreferences') void this.calibrate();
+      // Resetting no longer re-runs the device test: it puts the defaults
+      // back (5x physics, the default world size), like a first visit does.
     };
     this.morphPanel = new MorphPanel({ send, mobile: this.mobile });
     this.immersive.setMarkHandler((mark, note) => {

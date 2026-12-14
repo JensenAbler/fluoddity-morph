@@ -38,6 +38,8 @@
  * the port validates at the boundary. See `coerce`.
  */
 
+import { BLOOM_MIN_WORLD_SIZE, PROGRESSION } from '../calibration/progression.ts';
+
 /**
  * Editor preferences. Immutable; edits produce a new object via `withValue`,
  * which is the port of the Python's `dataclasses.replace` on a frozen class.
@@ -378,8 +380,12 @@ export interface Preferences {
  *    trail splat became an atomic deposit instead of a render pass -- together
  *    several times faster on a Pixel 4a, so phones calibrated before them
  *    under-use the machine. Desktops were unaffected but recalibrate too.
+ * 3: the first-visit device test was retired. Every visit now starts at the
+ *    defaults (5x physics, the default world size). A record at 1 or 2 holds
+ *    what that test picked, so `loadPreferences` puts those values back to
+ *    the defaults once (see `undoFirstVisitTest`).
  */
-export const CALIBRATION_VERSION = 2;
+export const CALIBRATION_VERSION = 3;
 
 /** Whether first-run calibration has run under the current version. */
 export function isCalibrated(prefs: Preferences): boolean {
@@ -616,7 +622,45 @@ export function loadPreferences(
       `Ignoring stored preferences with unusable values: ${rejected.join(', ')}`,
     );
   }
+  undoFirstVisitTest(result, storage);
   return Object.freeze(result as unknown as Preferences);
+}
+
+/**
+ * Put back what the retired first-visit device test chose, once.
+ *
+ * That test wrote `physicsSteps` and `worldSize`, turned bloom off below
+ * `BLOOM_MIN_WORLD_SIZE`, and stamped `calibrationVersion` 1 or 2. Without this,
+ * a device it slowed to 1x would stay at 1x forever.
+ *
+ * WHAT IT CAN TELL APART. The physics rate was tuned to any value, so it is
+ * always reset. The world size is reset only when it is one of the ladder's
+ * own sizes, and bloom only when that size was one the test turned it off
+ * for; any other value was picked by hand and stays.
+ *
+ * The record is stamped with the current version and written back, so a rate
+ * picked by hand afterwards is never undone again.
+ */
+function undoFirstVisitTest(
+  result: Record<string, unknown>,
+  storage: PreferenceStorage,
+): void {
+  const version = result.calibrationVersion as number;
+  if (version < 1 || version >= CALIBRATION_VERSION) return;
+  result.physicsSteps = DEFAULT_PREFERENCES.physicsSteps;
+  const world = result.worldSize as number;
+  if (PROGRESSION.some((rung) => rung.worldSize === world)) {
+    result.worldSize = DEFAULT_PREFERENCES.worldSize;
+    if (world < BLOOM_MIN_WORLD_SIZE && result.bloomEnabled === false) {
+      result.bloomEnabled = DEFAULT_PREFERENCES.bloomEnabled;
+    }
+  }
+  result.calibrationVersion = CALIBRATION_VERSION;
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(result));
+  } catch (e) {
+    console.warn(`Could not write preferences: ${String(e)}`);
+  }
 }
 
 /**

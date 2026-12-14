@@ -51,10 +51,9 @@ import { BLOOM_MIN_WORLD_SIZE, type Rung } from './calibration/progression.ts';
 // The tuning phase's worst-case probe count, so the splash's single progress
 // counter can cover both phases. See the `runCalibration` callback.
 import { MAX_PROBES as AUTO_PROBES } from './perf/rateSearch.ts';
-import { ALWAYS_CALIBRATE } from './orchestrator/featureFlags.ts';
 import { bindInput } from './ui/inputBinding.ts';
 import { LEFT_BUTTON } from './ui/inputTracker.ts';
-import { isCalibrated, loadPreferences } from './prefs/preferences.ts';
+import { loadPreferences } from './prefs/preferences.ts';
 import { detectMobile, mobileModeFromValue, resolveMobile } from './ui/mobile.ts';
 import { bindTouch } from './ui/touchBinding.ts';
 import { Panel } from './ui/panel.ts';
@@ -355,10 +354,9 @@ async function start(): Promise<void> {
   // visit after starts straight in the app. Help > Welcome is how you get it
   // back, and Help > Controls/Guide (or `H`) is where the details went.
   //
-  // `ALWAYS_CALIBRATE` is a development flag that forces every load to behave
-  // like a first one, for tuning the ladder without clearing `localStorage`
-  // between runs. Off in anything shipped -- see `orchestrator/featureFlags.ts`.
-  const firstVisit = ALWAYS_CALIBRATE || !isCalibrated(orchestrator.preferences);
+  // NO FIRST-VISIT DEVICE TEST ANY MORE. Every visit, first or not, starts at
+  // the defaults (5x physics, the default world size), even if a slow device
+  // lags. Old records the test wrote are put back in `loadPreferences`.
 
   // --- the URL settings prompt ----------------------------------------------
   //
@@ -736,11 +734,7 @@ async function start(): Promise<void> {
   //
   // `void`: the prompt resolves whenever the user answers, and the frame loop
   // below must start regardless. Nothing after this awaits it.
-  //
-  // EXCEPT ON A FIRST VISIT, which now has no splash either: calibration is
-  // about to rewrite the world size and physics rate, so the prompt waits for
-  // it to finish (below, where calibration starts).
-  if (panel !== null && !panel.splashVisible && !firstVisit) void askForSettings();
+  if (panel !== null && !panel.splashVisible) void askForSettings();
 
   // --- input (Step 8) --------------------------------------------------------
   // Every listener lives in `ui/inputBinding.ts`; what comes back is a tracker
@@ -851,12 +845,9 @@ async function start(): Promise<void> {
   // it (paused, as the splash used to pause it). The URL settings prompt then
   // follows, for the reason `askForSettings` gives; with a splash up it waits
   // for the splash to close instead, as it always has.
-  if (firstVisit && panel !== null) {
-    const firstPanel = panel;
-    void firstPanel.calibrate({ silent: !splashAtStart }).then(() => {
-      if (!firstPanel.splashVisible) void askForSettings();
-    });
-  }
+  //
+  // RETIRED: nothing calls it on a first visit now. Every visit starts at the
+  // defaults; see the note where `firstVisit` used to be decided.
 
   const overlay = createDebugOverlay();
   // Per-pass GPU timings ride along with `?debug`; see passTimer.ts.
