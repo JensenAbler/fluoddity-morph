@@ -1,6 +1,5 @@
 // Independent family trials. Share pipelines and buffers across all visits,
 // but load each child's full studio configuration before its frame-zero reset.
-import momentum from './momentum.wgsl';
 import cohortRules from '../particleSystem/shaders/cohortRules.wgsl';
 import entityUpdate from '../particleSystem/shaders/entityUpdate.wgsl';
 import canvasShader from '../particleSystem/shaders/canvas.wgsl';
@@ -10,17 +9,6 @@ import bloomUpsample from '../assembler/shaders/bloomUpsample.wgsl';
 import frameAssembly from '../assembler/shaders/frameAssembly.wgsl';
 const shader={cohortRules,entityUpdate,canvas:canvasShader,camBrush,bloomDownsample,bloomUpsample,frameAssembly};
 import { ReviewClock, STRIDE, splitSteps } from './clock.js';
-// Only the revised Tour opts into displacement memory. Preserve the shared
-// simulation, the original Boomerang and the unassisted comparison exactly.
-function withMomentum(code){
-  const reset='if (fc == 0) { reset(index, config);';
-  const move='    // The painted WALLS layer';
-  if(code.split(reset).length!==2||code.split(move).length!==2)
-    throw Error('The tour motion shader needs an update.');
-  return '@group(0) @binding(5) var<storage,read_write> carry: array<vec2f>;\n'+code
-    .replace(reset,'if (fc == 0) { carry[index]=vec2f(0.); reset(index, config);')
-    .replace(move,momentum+'\n'+move);
-}
 const W=512, H=1024, N=300000;
   const FLAT=[
     ['sensor','gain angle distance mutation_scale'],
@@ -90,8 +78,7 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
         }))});
       }
       const modules={};
-      const sources=options.continuity?{...shader,entityUpdate:withMomentum(entityUpdate)}:shader;
-      for(const [k,code] of Object.entries(sources))modules[k]=d.createShaderModule({label:k,code});
+      for(const [k,code] of Object.entries(shader))modules[k]=d.createShaderModule({label:k,code});
       const blend={srcFactor:'one',dstFactor:'one',operation:'add'};
       const render=(name,entryPoint='fullscreen_vs',format='rgba16float',add=false)=>{
         const module=modules[name],target={format};
@@ -118,7 +105,6 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
       const p=storage(32*N),free=storage(4*(N+1)),splat=storage(8*W*H);
       const u=new Float32Array(24),iu=new Int32Array(u.buffer),v=new Float32Array(12),iv=new Int32Array(v.buffer);
       u.set([W,H,1,1],8);
-      const extras=options.continuity?[storage(8*N)]:[];
       const slots=Array.from({length:STRIDE+1},()=>{
         const ub=upload(u),vb=upload(v);
         return {ub,vb,tg:bind(trail,0,vb,splat)};
@@ -153,7 +139,7 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
         bank=banks.get(count);
         if(!bank) {
           const cfg=keep(d.createBuffer({size:configs.byteLength,usage:usage.STORAGE|usage.COPY_DST}));
-          bank={cfg,group:bind(bake,0,cfg),groups:slots.map(s=>bind(comp,0,p,cfg,s.ub,free,splat,...extras))};
+          bank={cfg,group:bind(bake,0,cfg),groups:slots.map(s=>bind(comp,0,p,cfg,s.ub,free,splat))};
           banks.set(count,bank);
         }
         d.queue.writeBuffer(bank.cfg,0,configs);
@@ -216,7 +202,6 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
           const {steps,first,present}=part;
           if(first) {
             change=advance();
-            if(options.continuity)u[6]=change?.motion??0; // WorldData.bounds.z
             if(!change?.doc){activeDoc=null;break;}
             if(change.reset || change.doc!==activeDoc){
               // During a study path, update the current single-cohort config

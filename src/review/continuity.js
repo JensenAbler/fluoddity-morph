@@ -9,13 +9,10 @@ export function baseHue(c) {
 const arc=x=>x-Math.round(x);
 export function applyContinuity(change,parents) {
   const {doc,line,name,block}=change;
-  if(!block)return change;
-  // Maintain motion through arrival and the next turn. Keep both saved documents intact.
-  const motion=.8;
-  if(block===36)return {...change,motion};
+  if(!block||block===36)return change;
   const c=doc.configs[0],t=block/36,s=t*t*(3-2*t);
   const a=baseHue(parents[line].configs[0]),b=baseHue(parents[name].configs[0]);
   const offset=c.misc3.color_offset+arc(a+s*arc(b-a)-baseHue(c));
   const config={...c,misc3:{...c.misc3,color_offset:offset}};
-  return {...change,motion,doc:{...doc,configs:[config]}};
+  return {...change,doc:{...doc,configs:[config]}};
 }

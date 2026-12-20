@@ -4,7 +4,7 @@ import config from './tourPairs.json';
 
 const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.search);
-const continuity=query.get('classic')!=='1';
+const learned=query.get('classic')!=='1';
 const index=config.pairs.findIndex(p=>p.id===query.get('start'));
 const tour=new Tour(config.pairs,Math.max(0,index));
 tour.hold=query.get('loop')==='1';
@@ -33,10 +33,11 @@ function onFailure(e){
   $('help').hidden=false;
   $('loading').hidden=false;
 }
-$('variant').textContent=continuity?'Short color path · Motion assist':'Original tour · Unassisted';
+$('variant').textContent=learned?'Neural paths · 20':'Original tour · Unassisted';
+if(!learned)$('method').textContent='Original tour. The controller can soften a detour every 14 steps. The simulation runs without motion assistance.';
 for(const pair of config.pairs){
   const a=document.createElement('a');
-  a.href='?start='+pair.id+(continuity?'':'&classic=1');
+  a.href='?start='+pair.id+(learned?'':'&classic=1');
   a.textContent=pair.id.slice(1)+' · '+pair.a+' → '+pair.b;
   $('pairs').append(a);
 }
@@ -47,6 +48,6 @@ $('drawer').addEventListener('toggle',()=>{
   }
 });
 try{
-  play({tour,extra:config.saves,continuity,onFirstFrame,onFailure,
-    study:continuity?'boomerang-continuity-19':'boomerang-tour-18'});
+  play({tour,extra:config.saves,learned,onFirstFrame,onFailure,
+    study:learned?'boomerang-policy-20':'boomerang-tour-18'});
 }catch(e){onFailure(e);}

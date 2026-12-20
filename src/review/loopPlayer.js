@@ -1,5 +1,5 @@
 import data from './undertow.json';
-import {applyContinuity} from './continuity.js';
+import {MODEL,plan,next} from './trajectory.js';
 import {mountSpeed} from './speed.js';
 import {runFamilyWorld} from './familyWorld.js';
 import {ShapeHistory} from './shapeHistory.js';
@@ -7,11 +7,13 @@ import {VERSION,Pilot,A,B,LENGTH} from './loopPolicy.js';
 import {STUDY as original,attribute,mailbox} from './loopEvents.js';
 
 const $=id=>document.getElementById(id);
-export function play({tour=null,extra={},study=original,continuity=false,onFirstFrame,onFailure}={}){
+export function play({tour=null,extra={},study=original,learned=false,onFirstFrame,onFailure}={}){
   const sid=crypto.randomUUID().replaceAll('-','');
   const sessionStart=performance.now();
   const speed=mountSpeed(document.querySelector('.stage'));
   const pilot=new Pilot({...data.ancestors,...Object.fromEntries(data.children.map(c=>[c.name,c.doc])),...extra},tour);
+  if(learned){pilot.planner=plan;pilot.next=next;}
+  const version=learned?MODEL:VERSION;
   const opening=tour?.pair.a??A;
   const countPairs=tour?.pairs.length;
   const geometry=new ShapeHistory();
@@ -43,10 +45,10 @@ export function play({tour=null,extra={},study=original,continuity=false,onFirst
   const counts={problem:0,highlight:0};
   const num=x=>String(x).padStart(2,'0');
   const digest=pick=>({leg:pick.leg,route:pick.route,from:pick.line,to:pick.name,
-    ...(tour?{pair:pick.pair,held:pick.held,start:tour.start}:{}),via:pick.via??null,peak:pick.peak,score:pick.merit});
+    ...(tour?{pair:pick.pair,held:pick.held,start:tour.start}:{}),via:pick.via??null,peak:pick.peak,...(learned?{plan:MODEL}:{score:pick.merit})});
   let latest=null,previous=null,actions=[],step=0,finished=0,selected=null,draft=null,hide,failed=false;
   function post(type,fields){
-    const e={study,version:VERSION,type,sid,eventId:crypto.randomUUID(),time:new Date().toISOString(),
+    const e={study,version,type,sid,eventId:crypto.randomUUID(),time:new Date().toISOString(),
       elapsedMs:Math.round(performance.now()-sessionStart),step,physicsRate:speed.rate,...fields};
     outbox.add(e);
     return e;
@@ -65,7 +67,7 @@ export function play({tour=null,extra={},study=original,continuity=false,onFirst
     const row=pilot.observe(pos,step);
     if(row){
       geometry.observe(pos,step,[Math.round(row[4]/10),Math.round(1000*(1-row[2]/row[1]))]);
-      actions.push([change.block,change.amount,change.alarm,change.pressure,Number(change.guard)]);
+      if(!learned)actions.push([change.block,change.amount,change.alarm,change.pressure,Number(change.guard)]);
     }
     if(change.block===LENGTH/14){
       finished=change.leg;
@@ -187,18 +189,17 @@ export function play({tour=null,extra={},study=original,continuity=false,onFirst
   $('close').onclick=()=>$('drawer').close();
   $('export').onclick=()=>{
     const a=document.createElement('a');
-    const data={sid,study,version:VERSION,finished,counts,latestPasses:summaries,recent,pending:outbox.snapshot()};
+    const data={sid,study,version,finished,counts,latestPasses:summaries,recent,pending:outbox.snapshot()};
     a.download='Boomerang-'+sid.slice(0,8)+'.json';
     a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
   };
   function advance(){
-    const raw=pilot.next();
-    const change=continuity?applyContinuity(raw,pilot.parents):raw;
+    const change=pilot.next();
     if(tour)Object.assign(change,{pair:tour.pair.id,reverse:tour.reverse,held:tour.hold});
     return {...change,continuous:true,epoch:1};
   }
-  runFamilyWorld($('world'),advance,observe,speed,()=>1,{continuity,onFirstFrame}).catch(e=>{
+  runFamilyWorld($('world'),advance,observe,speed,()=>1,{onFirstFrame}).catch(e=>{
     failed=true;
     $('problem').disabled=$('star').disabled=true;
     if(onFailure){onFailure(e);return;}
