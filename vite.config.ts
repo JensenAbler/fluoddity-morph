@@ -56,6 +56,7 @@ export default defineConfig({
         review: path.join(here, 'review.html'),
         beyond: path.join(here, 'beyond.html'),
         afterglow: path.join(here, 'afterglow.html'),
+        nursery: path.join(here, 'nursery.html'),
       },
     },
   },

@@ -1,0 +1,10 @@
+:root{--accent:#ffc6e0}
+#segments .done{background:#8a4a68}
+#segments .active{background:#ffd3e7;box-shadow:0 0 8px #ff7bb5}
+#segments i:nth-child(7){margin-left:0}
+#segments i:nth-child(2n+3){margin-left:5px}
+#breeder{font-size:12px;letter-spacing:.02em;padding:2px 8px;border-radius:9px;border:1px solid var(--line);margin-left:6px;white-space:nowrap}
+#breeder.ChatGPT{color:#9fe6c9;border-color:#2c5a4a}
+#breeder.Claude{color:#ffb38a;border-color:#6a3d27}
+#lineup a.ChatGPT span::before{content:'ChatGPT · '}
+#lineup a.Claude span::before{content:'Claude · '}
