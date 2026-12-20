@@ -7,7 +7,7 @@ import alternatives from './alternatives.json';
 import { encodeShareLink } from '../config/shareLink.ts';
 import { HZ } from './clock.js';
 import { runWorld } from './world.js';
-import { SESSION, Journey, completed, nextOpen, mergeApprovals } from './core.js';
+import { SESSION, Journey, completed, reviewed, afterFeedback, resumeIndex, mergeApprovals } from './core.js';
 
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -36,6 +36,8 @@ try {
 try {
   if(state.cohort) mergeApprovals(localStorage,[['Glasswing',glass],['Lightning Orchard',orchard]]);
 } catch { warning='Couldn’t update favorites'; }
+state.index=resumeIndex(state,queue.length);
+state.separateReviews=true;
 const active=()=>completed(state.events);
 const current=()=>queue[state.index];
 const session=i=>Math.floor(i/SESSION);
@@ -45,8 +47,9 @@ function status() {
     !local?'Storage unavailable · Export before leaving':
     warning || (!sync?'Saved in this browser':
     pending?(syncing?'Saving…':pending+' waiting to sync'):
-    state.events.length?active().length+' of '+queue.length+' reviewed · Saved to Alpha':
-    'Vote or comment to advance · Feedback syncs to Alpha');
+    subject==='transition'?'Rate the handoff · Stay on this creature':
+    state.events.length?reviewed(active()).size+' of '+queue.length+' reviewed · Saved to Alpha':
+    'Rate the creature to advance · Feedback syncs to Alpha');
 }
 function persist() {
   if(local && !stale) {
@@ -81,7 +84,14 @@ setInterval(flush,20000);
 
 function setSubject(value) {
   subject=value;
+  status();
   for(const id of ['transition','creature']) $(id).setAttribute('aria-pressed',String(id===subject));
+}
+function updateTransition() {
+  const rated=active().some(e=>e.subject==='transition' && e.index===state.index &&
+    (!journey.fromId || e.fromId===journey.fromId));
+  $('transition').textContent=rated?'Transition ✓':'Transition';
+  $('transition').disabled=rated || !journey.fromId || !current();
 }
 function enable(value) {
   ready=value && !!current() && !stale && !unavailable;
@@ -91,7 +101,7 @@ function enable(value) {
 }
 function display(old=null) {
   const item=current(), index=state.index, s=session(index);
-  const done=new Set(active().map(e=>e.index));
+  const done=reviewed(active());
   const onLeg=!!old && old.id!==item?.id;
   enable(false);
   $('loading').hidden=true;
@@ -107,10 +117,10 @@ function display(old=null) {
   }
   $('track').firstChild.style.width='0';
   setSubject('creature');
-  $('transition').disabled=!onLeg;
   if(!item) { $('origin').textContent=done.size+' reviewed · Export in Sessions'; return; }
   const planned=onLeg && queue[index-1]===old && journey.frame>=journey.total;
   journey.start(item.rule,onLeg?old.id:null,planned?routes[index]:0,planned?alternatives[index]:1);
+  updateTransition();
   journey.planned=planned;
   journey.sourceName=onLeg?old.name:null;
   journey.initial=onLeg&&!planned ? Array.from(journey.startRule) : null;
@@ -134,19 +144,27 @@ function capture() {
     elapsedMs:Math.round(performance.now()-since),...journey.snapshot(),
     planned:journey.planned,initial:journey.initial});
 }
-function record(data,next,old) {
+function record(data,next,hold=false) {
+  const old=current();
   state.events.push({type:'morph-review',study:7,cohort:state.cohort,eventId:uuid(),
     time:new Date().toISOString(),...data});
   state.index=next;
   persist();
-  display(old);
+  if(hold) {
+    // Do not restart the controller or reset the ongoing transfer and trails.
+    updateTransition();
+    setSubject(data.undo && !$('transition').disabled?'transition':'creature');
+    enable(ready);
+  } else {
+    display(data.undo?null:old);
+  }
   flush();
 }
 function submit(vote,comment='',info=null) {
-  if(!ready || (!vote && !comment) || (lastClick && performance.now()-lastClick<350)) return;
+  if(!ready || (!vote && !comment) || (vote && lastClick && performance.now()-lastClick<350)) return;
   lastClick=performance.now();
   const event={...(info||capture()),vote,comment};
-  record(event,nextOpen([...active(),event],state.index,queue.length),current());
+  record(event,afterFeedback(active(),event,queue.length),event.subject==='transition');
 }
 $('creature').onclick=()=>setSubject('creature');
 $('transition').onclick=()=>setSubject('transition');
@@ -154,6 +172,7 @@ $('up').onclick=()=>submit(1);
 $('down').onclick=()=>submit(-1);
 $('comment').onclick=()=>{
   draft=capture();
+  $('send').textContent=draft.subject==='transition'?'Save transition':'Send & advance';
   $('prompt').textContent=subject==='creature'
     ? 'Creature · '+current().name : journey.sourceName+' → '+current().name;
   $('words').value='';
@@ -172,13 +191,26 @@ $('undo').onclick=()=>{
   const previous=active().at(-1);
   if(previous && !stale) {
     lastClick=0;
-    record({undo:previous.eventId},previous.index,null);
+    const hold=previous.subject==='transition' && previous.index===state.index;
+    record({undo:previous.eventId},previous.index,hold);
   }
 };
 $('replay').onclick=()=>display();
 $('sessions').onclick=()=>{
-  const done=new Set(active().map(e=>e.index));
+  const done=reviewed(active());
   $('count').textContent=done.size+' of '+queue.length+' reviewed · '+SESSION+' per session';
+  const missed=active().find(e=>e.subject==='transition' && !done.has(e.index) && e.index!==state.index);
+  $('missed').hidden=!missed;
+  if(missed) {
+    $('missed').textContent='Review '+queue[missed.index].name;
+    $('missed').disabled=stale;
+    $('missed').onclick=()=>{
+      $('drawer').close();
+      state.index=missed.index;
+      persist();
+      display();
+    };
+  }
   $('list').replaceChildren();
   for(let i=0;i<queue.length;i+=SESSION) {
     const b=document.createElement('button');

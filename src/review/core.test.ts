@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 // Load the same ES module as the browser.
 const src = './core.js';
-const { Journey, measure, completed, nextOpen, mergeApprovals, POOL, interpolate } = await import(src);
+const { Journey, measure, completed, reviewed, afterFeedback, resumeIndex, nextOpen, mergeApprovals, POOL, interpolate } = await import(src);
 const data = (file:string) => JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
 const a = new Float32Array(80).fill(0.3), b = new Float32Array(80).fill(0.8);
 const anchors = [a,b,new Float32Array(80)];
@@ -108,4 +108,30 @@ test('the clock drops background time and defers updates across a sample boundar
   assert.equal(timer.take(30001,12),1);
   timer.reset();
   assert.equal(timer.take(30070,11),1);
+});
+
+test('transition votes and comments stay put and only the creature completes its slot',()=>{
+  const a={subject:'creature',eventId:'a',index:0,vote:1};
+  const b={subject:'creature',eventId:'b',index:1,comment:'creature'};
+  for(const data of [{vote:1},{vote:-1},{comment:'handoff'}]) {
+    const t={...data,index:1,fromId:'first',eventId:'t',subject:'transition'};
+    assert.equal(afterFeedback([a],t,2),1);
+    assert.deepEqual([...reviewed([a,t])],[0]);
+    assert.equal(afterFeedback([a,t],b,2),2);
+    assert.equal(reviewed([a,t,b]).size,2);
+    assert.equal(nextOpen([a,t],0,2),1);
+    assert.deepEqual(completed([a,t,{undo:'t'}]),[a]);
+    assert.deepEqual(completed([a,t,b,{undo:'b'}]),[a,t]);
+  }
+});
+test('old transition-only ratings resume once, preserving subsequent navigation and undo',()=>{
+  const t={eventId:'t',index:2,subject:'transition'};
+  const state={index:3,events:[t]};
+  assert.equal(resumeIndex(state,4),2);
+  assert.equal(resumeIndex({...state,separateReviews:true},4),3);
+  assert.equal(resumeIndex({...state,events:[t,{undo:'t'}]},4),3);
+  const events=[t,...[0,1,3].map(index=>({eventId:String(index),index,subject:'creature'}))];
+  assert.equal(resumeIndex({index:4,events},4),2);
+  events.push({index:2,subject:'creature',eventId:'2'});
+  assert.equal(resumeIndex({index:4,events},4),4);
 });

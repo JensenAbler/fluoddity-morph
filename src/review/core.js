@@ -130,11 +130,33 @@ export function completed(events) {
   const undone=new Set(events.filter(e=>e.undo).map(e=>e.undo));
   return events.filter(e=>!e.undo && !undone.has(e.eventId));
 }
+// Keep transition feedback in the same undo/sync ledger. Only a response
+// about the creature itself fills a timeline slot.
+export function reviewed(history) {
+  return new Set(history.filter(e=>e.subject!=='transition').map(e=>e.index));
+}
 export function nextOpen(history,after,count) {
-  const done=new Set(history.map(e=>e.index));
+  const done=reviewed(history);
   for(let i=1;i<=count;i++) {
     const k=(after+i)%count;
     if(!done.has(k)) return k;
   }
   return count;
+}
+
+export function afterFeedback(history,event,count) {
+  if(event.subject==='transition') return event.index;
+  return nextOpen([...history,event],event.index,count);
+}
+
+// The previous player advanced even on transition feedback. Recover the
+// most recent missed destination once without changing any recorded vote.
+export function resumeIndex(state,count) {
+  const history=completed(state.events);
+  const last=history.at(-1);
+  if(!state.separateReviews && last?.subject==='transition' &&
+      last.index>=0 && last.index<count && !reviewed(history).has(last.index)) {
+    return last.index;
+  }
+  return state.index===count ? nextOpen(history,-1,count) : state.index;
 }
