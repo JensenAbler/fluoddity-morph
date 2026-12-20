@@ -7,10 +7,15 @@ import { mountSpeed } from './speed.js';
 import { runFamilyWorld } from './familyWorld.js';
 import { SIZE, roundOf, sample } from './familySession.js';
 import { PATHS, START, END, atStep, checkQueue, position, ratings } from './undertowSession.js';
-const paths=new URLSearchParams(location.search).get('paths')==='1';
-const STUDY=paths?'undertow-paths-1':15, subject=paths?'transition':'creature';
-const KEY='fluoddity.review.'+STUDY, title=paths?'Crossings':'Undertow';
-const queue=paths?PATHS:data.children, parents=data.ancestors;
+import { STUDY as SECOND, CROSSINGS, routeStep, CrossingTrace } from './crossings.js';
+const mode=new URLSearchParams(location.search).get('paths');
+const second=mode==='2', paths=second||mode==='1';
+const trace=second?new CrossingTrace():null;
+let revisit=null;
+const STUDY=second?SECOND:paths?'undertow-paths-1':15, subject=paths?'transition':'creature';
+const KEY='fluoddity.review.'+STUDY, title=second?'Crossings II':paths?'Crossings':'Undertow';
+const queue=second?CROSSINGS:paths?PATHS:data.children;
+const parents=second?{...data.ancestors,...Object.fromEntries(data.children.map(c=>[c.name,c.doc]))}:data.ancestors;
 checkQueue(data.children,parents);
 const shapeLog=new ShapeHistory();
 const $=id=>document.getElementById(id);
@@ -75,7 +80,7 @@ window.addEventListener('pagehide',flush);
 setInterval(flush,20000);
 
 const current=()=>queue[state.index];
-const shown=()=>current()||queue.at(-1);
+const shown=()=>current()||revisit||queue.at(-1);
 const fragment=new Map(data.children.map(item=>[item.id,encodeShareLink(item.doc)]));
 const childUrl=(item,square=false)=>studioUrl(item.name,fragment.get(item.id),square);
 const ancestorUrl=(name,square=false)=>studioUrl(name,encodeShareLink(parents[name]),square);
@@ -90,6 +95,15 @@ if(paths){
 for(const link of [$('other'),$('next')]){
   link.href='./undertow.html'+(paths?'':'?paths=1')+location.hash;
   link.textContent=paths?'Open the 12 creatures →':'Review 6 crossings →';
+}
+if(second) {
+  document.body.classList.add('second');
+  $('flags').prepend($('mark'));
+  $('markTip').textContent='Tap ★ for a highlight, Strays stalled for a few particles, or Scene stalled for a pause in the whole form. These save a timestamp without advancing. Rate the crossing after it arrives.';
+  $('other').hidden=true;
+  $('next').textContent='See routes and replay';
+  $('next').href='#routes';
+  $('next').onclick=e=>{e.preventDefault();$('sessions').click();};
 }
 function compare(item) {
   const rows=$('comparisons');
@@ -121,10 +135,12 @@ function enable(value) {
   ready=value && !failed && !stale;
   for(const id of ['up','down','comment']) $(id).disabled=!ready || !current() || (paths && step<END);
   $('mark').disabled=!ready || !current();
+  if(second)for(const id of ['stray','scene'])$(id).disabled=$('mark').disabled;
   $('undo').disabled=stale || !state.index;
   $('replay').disabled=!ready;
 }
 function display(restart=false) {
+  if(current())revisit=null;
   const item=shown(), index=state.index;
   const done=!current();
   // The final child stays alive after the final vote.
@@ -132,7 +148,8 @@ function display(restart=false) {
   if(!keepPlaying) {
     epoch++;
     run=restart?run+1:1;
-    prev=null; tail=[]; step=0; marks=0; lastMark=-Infinity; shapeLog.reset();
+    prev=null; tail=[]; step=0; marks=0; lastMark=-Infinity; shapeLog.reset(); trace?.reset();
+    for(const id of ['stray','scene'])$(id).classList.remove('flash');
     clearTimeout(flash);
     $('mark').classList.remove('flash');
     $('marked').textContent='Mark moment';
@@ -140,20 +157,21 @@ function display(restart=false) {
     since=performance.now();
     enable(false);
     $('loading').hidden=false;
-    $('loading').textContent=restart?'Restarting…':'Starting '+item.name+'…';
+    $('loading').textContent=restart?'Restarting…':'Starting '+(paths?item.line:item.name)+'…';
     $('replayText').textContent=restart?'Restarting…':'Restart';
   } else enable(true);
   $('session').textContent=done||paths?title:'Round '+roundOf(index)+' / 2';
   $('sessions').setAttribute('aria-label',$('session').textContent+' · '+title+' review menu');
-  $('progress').textContent=done?'Complete':(index%SIZE+1)+' of '+SIZE;
+  $('progress').textContent=done?'Complete':second?(index+1)+' of '+queue.length:(index%SIZE+1)+' of '+SIZE;
   $('actions').hidden=done;
   $('next').hidden=!done;
   $('mark').hidden=done;
+  $('flags').hidden=!second || done;
   $('origin').textContent=(done?'All reviewed · ':'')+(paths?'Departure · '+item.line:'Child of '+item.line);
   $('name').textContent=paths?item.line+' → '+item.name:item.name;
-  if(paths && done)$('origin').textContent='All crossings reviewed';
+  if(paths && done)$('origin').textContent=revisit?'Replay '+(1+queue.indexOf(item))+' · '+item.label:'All crossings reviewed';
   $('run').textContent=run>1?'Run '+run:'';
-  $('replay').title='Restart '+item.name+' from seed';
+  $('replay').title=paths?'Restart crossing from '+item.line:'Restart '+item.name+' from seed';
   $('replay').setAttribute('aria-label',$('replay').title);
   $('world').setAttribute('aria-label',item.name+', live simulation, run '+run);
   document.title=$('name').textContent+(run>1?' · Run '+run:'')+' · '+title;
@@ -173,6 +191,7 @@ function observe(pos,change) {
     tail.push(sample(pos,prev,change.doc.world.boundary_conditions===1));
     if(tail.length>12) tail.shift();
   }
+  trace?.observe(pos,prev,step);
   shapeLog.observe(pos,step,tail.at(-1));
   if(paths && current()){
     const pct=Math.max(0,Math.min(100,Math.round(100*(step-START)/(END-START))));
@@ -192,6 +211,7 @@ function capture() {
   const item=current();
   return {index:state.index,child:item.id,subject,family:item.line,
     ...(paths?{from:item.line,to:item.name,via:item.via,amount:item.amount,start:START,end:END}:{}),
+    ...(second?{route:item.code,trace14:trace.snapshot()}:{}),
     round:roundOf(state.index),run,step,physicsRate:speed.rate,stepsPerSecond:HZ*speed.rate,
     elapsedMs:Math.round(performance.now()-since),mode:paths?'path':'seed',tail:tail.slice(),
     ...(shapeLog?{shapeHistory:shapeLog.snapshot()}:{})};
@@ -210,20 +230,26 @@ function submit(vote,comment='',info=null) {
   lastClick=performance.now();
   record({...(info||capture()),vote,comment});
 }
-$('mark').onclick=()=>{
+function mark(kind) {
   if(!ready||!current()||performance.now()-lastMark<350)return;
   lastMark=performance.now();
   const event=capture();
-  record({...event,type:'morph-moment',subject:'moment',context:subject,
+  record({...event,...(second?{kind}:{}),type:'morph-moment',subject:'moment',context:subject,
     shapeHistory:event.shapeHistory.slice(-24),mark:++marks},false);
   clearTimeout(flash);
   $('mark').classList.add('flash');
-  $('marked').textContent='Marked · '+marks;
+  for(const id of ['stray','scene'])$(id).classList.toggle('flash',kind===id);
+  const what=kind==='stray'?'Strays':kind==='scene'?'Scene':'Marked';
+  $('marked').textContent=what+' · '+marks;
   flash=setTimeout(()=>{
     $('mark').classList.remove('flash');
+    for(const id of ['stray','scene'])$(id).classList.remove('flash');
     $('marked').textContent='Mark moment · '+marks;
   },1250);
 };
+$('mark').onclick=()=>mark('highlight');
+$('stray').onclick=()=>mark('stray');
+$('scene').onclick=()=>mark('scene');
 $('up').onclick=()=>submit(1);
 $('down').onclick=()=>submit(-1);
 $('comment').onclick=()=>{
@@ -254,8 +280,27 @@ $('sessions').onclick=()=>{
   compare(shown());
   $('lineup').replaceChildren();
   if(paths && current())$('instructions').textContent='Rate the crossing itself. The buttons unlock on arrival. Each route stays hidden until you finish.';
-  if(paths && !current())$('instructions').textContent=PATHS.map((r,i)=>
+  if(!second && paths && !current())$('instructions').textContent=PATHS.map((r,i)=>
     (i+1)+'. '+r.line+' → '+r.name+' · '+(r.via?'via '+r.via+' ('+Math.round(r.amount*100)+'%)':'direct')).join('\n');
+  if(second && !current()){
+    $('instructions').textContent='Tap any route to watch it again. Replays leave your ratings unchanged.';
+    $('routes').replaceChildren();
+    queue.forEach((route,i)=>{
+      const btn=document.createElement('button'),col=document.createElement('span'),dir=document.createElement('small');
+      dir.textContent=route.line+' → '+route.name;
+      col.append(dir,document.createTextNode((i+1)+'. '+route.label));
+      btn.append(col,document.createTextNode('↻'));
+      btn.onclick=()=>{
+        if(current()||stale)return;
+        $('drawer').close();
+        revisit=route;
+        run=0;
+        display(true);
+      };
+      $('routes').append(btn);
+    });
+  }
+  $('routes').hidden=!second || !!current();
   if(paths)$('instructions').style.whiteSpace='pre-line';
   if(!paths)queue.forEach((item,i)=>{
     if(i%SIZE===0) {
@@ -289,7 +334,7 @@ persist();
 flush();
 display();
 runFamilyWorld($('world'),()=>({
-  doc:paths?atStep(shown(),parents,step):shown().doc,continuous:paths,epoch
+  doc:second?routeStep(shown(),parents,step):paths?atStep(shown(),parents,step):shown().doc,continuous:paths,epoch
 }),observe,speed,()=>epoch).catch(e=>{
   failed=true;
   enable(false);

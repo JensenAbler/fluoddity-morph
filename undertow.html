@@ -27,6 +27,21 @@
     .paths #name{font-size:clamp(19px,5.3vw,24px)}
     .paths #origin{color:var(--accent)}
     @media(max-width:355px){#mark{left:6px;bottom:6px;padding:0 10px}.run-controls svg{display:none}}
+    .second #mark{width:44px;padding:0;left:0;bottom:0}
+    .second #marked{position:absolute;left:0;bottom:50px;white-space:nowrap;padding:5px 9px;
+      border-radius:12px;background:#0b1625df;color:#b2f8ec;pointer-events:none;opacity:0}
+    .second #mark.flash #marked{opacity:1}
+    #flags{position:absolute;left:10px;bottom:9px;display:flex;gap:6px;padding-left:50px;z-index:2}
+    #flags button:not(#mark){height:44px;border-radius:22px;background:#20171dd9;border:1px solid #f8b8ae55;
+      color:#ffcbc4;padding:0 11px;font-size:13px}
+    #flags button.flash:not(#mark){color:#281920;background:#ffd3c6}
+    #segments i:nth-child(7){margin-left:10px}
+    .second #name{font-size:clamp(16px,5vw,23px)}
+    .second #next{width:100%}
+    #routes button{width:100%;justify-content:space-between;text-align:left;border-bottom:1px solid var(--line);
+      border-radius:0;padding:9px 0;color:#dbf9f8;font-size:14px}
+    #routes small{display:block;color:var(--muted);font-size:12px}
+    @media(max-width:360px){#flags{left:6px;gap:4px;padding-left:48px}#flags button:not(#mark){padding:0 8px;font-size:12px}}
   </style>
 </head>
 <body data-study="15">
@@ -49,6 +64,10 @@
     <section class="stage">
       <canvas id="world" aria-label="Live particle simulation"></canvas>
       <button id="mark" disabled aria-label="Mark this moment without advancing"><svg viewBox="0 0 24 24"><path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z"/></svg><span id="marked" aria-live="polite">Mark moment</span></button>
+      <div id="flags" hidden>
+        <button disabled id="stray" aria-label="Mark stray particles stalling without advancing">Strays stalled</button>
+        <button disabled id="scene" aria-label="Mark the whole scene stalling without advancing">Scene stalled</button>
+      </div>
       <div id="loading" role="status">Waking the field…</div>
     </section>
     <footer>
@@ -79,7 +98,8 @@
     <div class="row"><h2 id="heading">Undertow</h2><button id="close">Close</button></div>
     <p id="count"></p>
     <p id="instructions">Two rounds of six. Each child starts fresh. Watch as long as you like. A thumb or comment saves your feedback and advances one place.</p>
-    <p>Tap the star to mark a moment worth remembering. It saves the timing and recent movement while the simulation keeps going. Only a thumb or comment advances.</p>
+    <p id="markTip">Tap the star to mark a moment worth remembering. It saves the timing and recent movement while the simulation keeps going. Only a thumb or comment advances.</p>
+    <div id="routes" hidden></div>
     <a id="other" class="primary"></a>
     <section id="compare">
       <h3>Compare in studio</h3>
