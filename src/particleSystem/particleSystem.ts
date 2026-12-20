@@ -189,6 +189,7 @@ export class ParticleSystem {
    * the default so the sand modality keeps particles that stop where they land.
    */
   coast = 0;
+  pathCircle = 0;
 
   /**
    * The reset sentinel. Zero is watched by all three shaders -- see `reset()`.
@@ -1017,7 +1018,7 @@ export class ParticleSystem {
    * buffer they index.
    */
   private worldConfig() {
-    return { ...forUpload(this.world, this.sqrtWorldSize, this.slotCount), coast: this.coast };
+    return { ...forUpload(this.world, this.sqrtWorldSize, this.slotCount), coast: this.coast, pathCircle: this.pathCircle };
   }
 
   /**

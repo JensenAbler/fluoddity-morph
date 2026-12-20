@@ -39,13 +39,14 @@
  */
 
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
-import { BC } from '../particleSystem/config.ts';
+import { BC, IC } from '../particleSystem/config.ts';
 import { type Project, makeProject } from '../project/project.ts';
 import { blendCenter } from '../project/ruleBlend.ts';
 import { planTour22, type Tour22Path } from './tour22.js';
 import { planPath23 } from './path23.js';
 import { planPath24 } from './path24.js';
 import { planPath25, passingTarget } from './path25.js';
+import { planPath26, target26 } from './path26.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -231,6 +232,7 @@ export type SpeedMode = 'static' | 'fluid';
  * How the creature moves.
  *
  *   path     Use one learned motion model to select a continuous route.
+ *   path25   Use the previous shared model without cohort forecasting.
  *   path24   Use Path 24 to ease group stops, starts and changes of direction.
  *   path23   Rank routes with the Path 23 motion model.
  *   tour22   Use the unchanged Tour 22 route for comparison.
@@ -246,7 +248,7 @@ export type SpeedMode = 'static' | 'fluid';
  *          underneath, where the mutation hides the change, and breathe back
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
-export type MotionMode = 'path' | 'path24' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
+export type MotionMode = 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
 
 export interface EvolveSettings {
   /** See `MotionMode`. */
@@ -638,6 +640,17 @@ export class Evolver {
     to: Attractor;
     u: number;
   } | null = null;
+  // A single fence can span consecutive favorites. Time it from engagement,
+  // independently of the route clock, and release it immediately on exit.
+  private circleAge: number | null = null;
+
+  /** 0 = manual/inactive, 2 = just outside the corners, 1 = final radius. */
+  get pathCircle(): number {
+    if (!this.running || this.settings.motion !== 'path' || this.circleAge === null) return 0;
+    const t = Math.min(1, this.circleAge / 5);
+    return 1 + (1 - t) ** 3 * (1 + 3 * t);
+  }
+
   /** The cohort count, layout and cohort switches in force right now. */
   private discrete: Discrete = { cohorts: 1, initialConditions: 2, cohortFences: false, colorByCohort: false };
   /**
@@ -983,7 +996,7 @@ export class Evolver {
     {
       const c = origin.configs[0]!;
       this.legacyTwists =
-        (this.settings.motion === 'path' || this.settings.motion === 'path24' || this.settings.motion === 'path23' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
+        (this.settings.motion === 'path' || this.settings.motion === 'path25' || this.settings.motion === 'path24' || this.settings.motion === 'path23' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
         c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
       this.hashHold = this.legacyTwists ? HASH_LANES.map(([gi, k]) => geneOf(origin, gi)[k]!) : null;
     }
@@ -995,6 +1008,7 @@ export class Evolver {
     this.nextFocus();
     this.newLine(this.ruleSpread());
     this.leg = null;
+    this.circleAge = null;
     if (this.settings.motion === 'breathe') this.placeCenter(name ?? origin.name);
     this.running = true;
     return true;
@@ -1276,12 +1290,13 @@ export class Evolver {
     const here = origin?.project ?? this.current()!;
     const mode = this.settings.motion;
     let path: Tour22Path | null = null;
-    if (mode === 'path' || mode === 'path24' || mode === 'path23' || mode === 'tour22') {
+    if (mode === 'path' || mode === 'path25' || mode === 'path24' || mode === 'path23' || mode === 'tour22') {
       try {
-        const plan = mode === 'path' ? planPath25 : mode === 'path24' ? planPath24
+        const plan = mode === 'path' ? planPath26 : mode === 'path25' ? planPath25 : mode === 'path24' ? planPath24
           : mode === 'path23' ? planPath23 : planTour22;
-        const target = mode === 'path' && here !== to.project
-          ? passingTarget(to.project, this.incomingSpeeds) : to.project;
+        const target = here === to.project ? to.project
+          : mode === 'path' ? target26(to.project, this.base!.configs[0]!.mutationSeed, this.incomingSpeeds)
+          : mode === 'path25' ? passingTarget(to.project, this.incomingSpeeds) : to.project;
         path = plan(here, target, this.incomingSpeeds);
         if (path && target !== to.project) to = { ...to, project: target };
       } catch (error) {
@@ -1353,14 +1368,14 @@ export class Evolver {
       leg.u = u;
     }
     this.w = leg.u;
-    // Legacy modes can reset in the middle of a leg. Path 25 below opts out.
+    // Legacy modes can reset in the middle of a leg. Paths 25 and 26 opt out.
     // HALVED Dec 13 2026 at Jensen's ask ("happening too often"): the reset
     // window was the middle 80% of every leg (0.1..0.9) and is now the middle
     // 40%, still centred on the leg's midpoint where the behaviour turns over.
     // Tour 22 keeps a wrapping world continuous throughout the crossing.
     const destBoundary = leg.to.project.world.boundaryConditions;
     const wrap = leg.path && leg.fromBoundary === BC.WRAP && destBoundary === BC.WRAP;
-    if (leg.mode === 'path') {
+    if (leg.mode === 'path' || leg.mode === 'path25') {
       // Do not insert a center respawn between two working boundaries.
       // Only visit a saved reset mode very close to its own endpoint.
       const switchAt = destBoundary === BC.RESET ? 0.94 : leg.fromBoundary === BC.RESET ? 0.06 : 0.5;
@@ -1375,6 +1390,9 @@ export class Evolver {
     leg.frame = frame;
     const bump = Math.sin(Math.PI * e);
     this.discrete = e < 0.5 ? leg.fromDiscrete : discreteOf(leg.to.project);
+    const circle = leg.mode === 'path' && this.discrete.cohorts === 1 &&
+      this.discrete.cohortFences && this.discrete.initialConditions === IC.GRID;
+    this.circleAge = circle ? (this.circleAge === null ? 0 : this.circleAge + dt) : null;
     this.genes.forEach((g, i) => {
       // The net already planned the rule, physics, trails and hue together.
       // Retain the studio's separate mutation envelope for multi-cohort saves.
@@ -1469,8 +1487,9 @@ export class Evolver {
       // Re-enter from the visible frame, never resume a stale route.
       this.base = this.current()!;
       this.leg = null;
+      this.circleAge = null;
     }
-    if (s.motion === 'path' || s.motion === 'path24' || s.motion === 'path23' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
+    if (s.motion === 'path' || s.motion === 'path25' || s.motion === 'path24' || s.motion === 'path23' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it
@@ -1588,7 +1607,8 @@ export class Evolver {
     // favorite has mutation 0, so it shows exactly as it did.
     config['cohorts'] = this.discrete.cohorts;
     config['initialConditions'] = this.discrete.initialConditions;
-    config['cohortFences'] = this.discrete.cohortFences;
+    config['cohortFences'] = this.discrete.cohortFences &&
+      (this.settings.motion !== 'path' || this.discrete.cohorts === 1);
     config['colorByCohort'] = this.cohortColor > 0;
     config['mutationSeed'] =
       this.settings.motion === 'breathe'
@@ -1627,7 +1647,7 @@ export class Evolver {
   /** The drift's internal position, for the telemetry log. */
   debug() {
     return {
-      planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path25' : this.leg.mode) : this.leg ? 'classic' : null,
+      planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path26' : this.leg.mode) : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,

@@ -277,7 +277,7 @@ export interface OrchestratorOptions {
    */
   readonly autoEvolve?: boolean;
   /** Compare one release for this visit without changing the saved pool. */
-  readonly pathVersion?: 'path' | 'path24' | 'path23' | 'tour22' | 'classic';
+  readonly pathVersion?: 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic';
   /**
    * What to CALL the open project, whatever it was loaded from.
    *
@@ -1111,6 +1111,7 @@ export class Orchestrator implements CommandBus {
     // of stopping dead. 0.9975 per sub-step: at 30 steps a frame and 60 fps,
     // about a tenth of its speed remains after ~0.5 s. See entityUpdate.wgsl.
     this.system.coast = this.prefs.glide ? 0.9975 : 0;
+    this.system.pathCircle = this.evolver.pathCircle;
     const at = sampleAt(schedule);
 
     const config = selectedConfig(this.project);

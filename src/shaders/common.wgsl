@@ -370,7 +370,7 @@ const COAST_FORCE_FRACTION: f32 = 0.25;
 struct WorldData {
     trail: vec4f,  // x: persistence  y: diffusion  z: sqrt_world_size  w: config_count(i)
     // trail filled up, so this is rule 2's "add a whole new vec4" case.
-    bounds: vec4f, // x: boundary_conditions(i)   y: coast   zw: reserved
+    bounds: vec4f, // x: boundary_conditions(i)   y: coast   z: path circle   w: reserved
 }
 
 fn world_trail_persistence(w: WorldData) -> f32 { return w.trail.x; }
@@ -387,6 +387,7 @@ fn world_boundary_conditions(w: WorldData) -> i32 { return bitcast<i32>(w.bounds
 // push vanishes. 0 = off (the sand modality, and anything that never sets it).
 // Runtime only, not a saved setting -- see `ParticleSystem.coast`.
 fn world_coast(w: WorldData) -> f32 { return w.bounds.y; }
+fn world_path_circle(w: WorldData) -> f32 { return w.bounds.z; }
 
 // ---------------------------------------------------------------------------
 // Entity -- one particle. 32 bytes, 16-byte aligned.

@@ -238,7 +238,8 @@ async function start(): Promise<void> {
     pathVersion: params.get('path') === 'classic' ? 'classic'
       : params.get('path') === '22' ? 'tour22'
       : params.get('path') === '23' ? 'path23'
-      : params.get('path') === '24' ? 'path24' : 'path',
+      : params.get('path') === '24' ? 'path24'
+      : params.get('path') === '25' ? 'path25' : 'path',
     ...(openWith !== undefined ? { openWith } : {}),
     // `?name=`. Display only, and applies on every path -- see the option.
     ...(urlOptions.name !== null ? { projectName: urlOptions.name } : {}),

@@ -29,9 +29,9 @@ function travel(c) {
   const [a,s]=response(c);
   return s+a/Math.max(.12,1-c.drag);
 }
-function drive(c, min, w) {
+function drive(c, min, w, limit=2.4) {
   return project(c,512*c.globalForceMult*c.axialForce/400,
-    Math.max(0,min-response(c)[0]),4,w,2.4);
+    Math.max(0,min-response(c)[0]),4,w,limit);
 }
 function slide(c, speed, w) {
   return project(c,512*c.globalForceMult*c.axialForce*c.strafePower/20,
@@ -46,18 +46,24 @@ function forecast(c, world, starts) {
 // For at-risk arrivals, pass through a nearby moving variant instead of
 // fading every force toward zero. Only the automatic journey uses it. Keep
 // the saved project intact and start the next leg from the same variant.
-export function passingTarget(p, starts) {
+export function passingTarget(p, starts, model=weights, retry=false) {
   if(!valid(p))return p;
   const c=p.configs[0], [a,s]=response(c);
   if(a>=.065 || !c.axialForce || !c.globalForceMult)return p;
   const x=forecast(c,p.world,starts);
-  const y=forward(weights,interval(x,x)).y;
+  const y=forward(model,interval(x,x)).y;
   const risk=Math.max(y[0],y[5]);
   // A weak positive drive can also lose its heading in the sparse
   // outskirts. Keep the signed glide in that case, adding only thrust.
   const fragile=a>=0 && a<.065 && Math.abs(travel(c))<1;
   if(!fragile && risk<.43)return p;
-  const raised=drive(c,fragile ? .16 : .26,1);
+  let raised=drive(c,fragile ? .16 : .26,1);
+  // A saturated correction can leave the heading alternating even when
+  // lateral travel looks fine. Only accept a retry that restores thrust.
+  if(retry && response(raised)[0]<0) {
+    const retryDrive=drive(c,.26,1,3);
+    if(response(retryDrive)[0]>=.065)raised=retryDrive;
+  }
   const dest=fragile ? Math.sign(travel(c)||1)*Math.max(.26,Math.abs(travel(c)))
                      : Math.max(.32,Math.min(.72,Math.abs(s)));
   const adjusted=slide(raised,dest,1);
@@ -66,12 +72,12 @@ export function passingTarget(p, starts) {
   return makeProject({...p,configs:[{...adjusted,colorOffset}]});
 }
 
-function evaluate(curve, worlds, starts) {
+function evaluate(curve, worlds, starts, model) {
   const rows=[];
   let prev=forecast(curve[0],worlds[0],starts);
   for(let i=1;i<=N;i++){
     const x=forecast(curve[i],worlds[i],starts);
-    rows.push(forward(weights,interval(prev,x)));
+    rows.push(forward(model,interval(prev,x)));
     prev=x;
   }
   let total=0, peak=0, last=0;
@@ -121,7 +127,7 @@ function corridor(base, floor, sign) {
   });
 }
 
-export function planPath25(from,to,starts) {
+export function planPath25(from,to,starts,model=weights) {
   if(!valid(from)||!valid(to))return null;
   if(from===to||JSON.stringify([from.configs,from.world])===JSON.stringify([to.configs,to.world]))
     return {code:'hold',via:null,at:t=>t>=1?to:from};
@@ -150,7 +156,7 @@ export function planPath25(from,to,starts) {
       const l=travel(candidate[j-1]),r=travel(candidate[j]);
       if(l*r<0)jump=Math.max(jump,Math.abs(l-r));
     }
-    const value=evaluate(candidate,worlds,starts)+cost+.16*Math.min(1,jump);
+    const value=evaluate(candidate,worlds,starts,model)+cost+.16*Math.min(1,jump);
     if(value<best){best=value;code=name;curve=candidate;}
   }
   if(!curve)return null;

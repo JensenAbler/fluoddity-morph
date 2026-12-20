@@ -1091,8 +1091,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let extent = world_half_extent_from_res(canvas_resolution);
         let cells = grid_cells(max(1, cfg_cohorts(config)), extent);
         let cell_size = 2.0 * extent / cells;
-        let radius = 0.5 * min(cell_size.x, cell_size.y);
-        let to_home = initial_position(index, config) - pos;
+        var radius = 0.5 * min(cell_size.x, cell_size.y);
+        var to_home = initial_position(index, config) - pos;
+        // One centered circle in Path. Begin beyond every corner, then
+        // ease to the inscribed radius even on wide or tall screens.
+        let circle = world_path_circle(u.world);
+        if (circle > 0.0 && cfg_cohorts(config) == 1) {
+            to_home = -pos;
+            radius = mix(min(extent.x, extent.y), length(extent), clamp(circle - 1.0, 0.0, 1.0));
+        }
         let excess = length(to_home) - radius;
         if (excess > 0.0) {
             let dir = safenorm(to_home);

@@ -70,7 +70,7 @@ test('a braking target can be crossed without fading the entire field or editing
   }
   assert.ok(launch>0);
   const ev = new Evolver(()=>.42);
-  assert.equal(ev.settings.motion,'path');
+  ev.settings.motion='path25';
   ev.setPool([{name:'brake',project:brake,likes:1}]);
   assert.ok(ev.start(a));
   ev.step(1);
@@ -85,7 +85,7 @@ test('no automatic center respawn at a wrap to bounce crossing, even with probes
   for (const end of [0,1,2] as const) {
     const ev = new Evolver(()=>.42);
     const target=makeProject({...b,world:{...b.world,boundaryConditions:end}});
-    ev.settings.motion='path';
+    ev.settings.motion='path25';
     ev.setPool([{name:'dest',project:target,likes:1}]);
     assert.ok(ev.start(makeProject({...a,world:{...a.world,boundaryConditions:1}})));
     const edges=Array.from({length:99},()=>ev.step(ev.settings.strideSeconds/100)!.world.boundaryConditions);

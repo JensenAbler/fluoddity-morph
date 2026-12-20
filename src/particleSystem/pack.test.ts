@@ -232,6 +232,8 @@ test('reserved lanes are zero without being written', () => {
   const world = views(packWorldConfig(referenceWorld())).f32;
   assert.equal(world[WORLD_LANE.bounds + 1], 0, 'bounds.y');
   assert.equal(world[WORLD_LANE.bounds + 2], 0, 'bounds.z');
+  const easing = views(packWorldConfig({ ...referenceWorld(), pathCircle: 1.25 })).f32;
+  assert.equal(easing[WORLD_LANE.bounds + 2], 1.25, 'center circle radius envelope');
   assert.equal(world[WORLD_LANE.bounds + 3], 0, 'bounds.w');
 });
 
