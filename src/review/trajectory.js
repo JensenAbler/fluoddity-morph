@@ -10,7 +10,7 @@ function features(c) {
   return [...c.rule,c.sensor.gain,c.sensor.angle,c.sensor.distance,
     c.force.global_mult,c.force.drag,c.force.strafe,c.force.axial,c.misc.lateral];
 }
-export function plan(parents,line,name,adjust=false){
+export function plan(parents,line,name,adjust=false,readout=null){
   const raw=[line,name].flatMap(k=>features(parents[k].configs[0]));
   const x=raw.map((v,i)=>(v-weights.mean[i])/weights.sd[i]);
   const hidden=weights.input.map(row=>Math.tanh(dot(row,x)));
@@ -28,6 +28,7 @@ export function plan(parents,line,name,adjust=false){
       for(let k=0;k<knots.length;k++)knots[k]+=scale[j]*turns.delta[j][k];
     }
   }
+  const edges=readout?.(hidden,knots);
   const docs=Array.from({length:BLOCKS},(_,i)=>{
     const block=i+1;
     if(block===BLOCKS)return parents[name];
@@ -44,7 +45,7 @@ export function plan(parents,line,name,adjust=false){
     }
     return applyContinuity({line,name,doc,block},parents).doc;
   });
-  return {docs,code,via,peak};
+  return {docs,code,via,peak,edges};
 }
 // Keep the original pilot's observation recorder for later evaluation.
 // At no point do its observations change a preplanned trajectory.
@@ -63,5 +64,5 @@ export function next(){
     this.trace.reset();
   }
   const {docs,code,via,peak,line,name,dir}=this.path;
-  return {doc:docs[block-1],leg,block,line,name,route:dir+'N20-'+code,via,peak,model:MODEL};
+  return {doc:docs[block-1],edges:this.path.edges,leg,block,line,name,route:dir+'N20-'+code,via,peak,model:MODEL};
 }

@@ -247,7 +247,7 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
             let group=bank.groups[k-start];
             if(smooth && change.continuous && fromDoc && activeDoc!==fromDoc){
               const index=STRIDE-remaining-(end-k);
-              const doc=options.between(fromDoc,activeDoc,index);
+              const doc=options.between(fromDoc,activeDoc,index,change);
               const cfg=doc.configs[0], slot=smooth[k-start];
               d.queue.writeBuffer(slot.cfg,0,pack(cfg));
               group=slot.group;

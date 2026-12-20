@@ -1,3 +1,4 @@
+import {transfer,sample} from './transfer.js';
 import {between,TurnLog} from './substeps.js';
 import data from './undertow.json';
 import {MODEL,plan,next} from './trajectory.js';
@@ -8,13 +9,13 @@ import {VERSION,Pilot,A,B,LENGTH} from './loopPolicy.js';
 import {STUDY as original,attribute,mailbox} from './loopEvents.js';
 
 const $=id=>document.getElementById(id);
-export function play({tour=null,extra={},study=original,learned=false,fine=false,adjust=false,onFirstFrame,onFailure}={}){
+export function play({tour=null,extra={},study=original,learned=false,fine=false,adjust=false,joined=false,onFirstFrame,onFailure}={}){
   const sid=crypto.randomUUID().replaceAll('-','');
   const sessionStart=performance.now();
   const speed=mountSpeed(document.querySelector('.stage'));
   const pilot=new Pilot({...data.ancestors,...Object.fromEntries(data.children.map(c=>[c.name,c.doc])),...extra},tour);
-  if(learned){pilot.planner=(docs,a,b)=>plan(docs,a,b,adjust);pilot.next=next;}
-  const version=adjust?'turns-21.1':fine?'smooth-21.1':learned?MODEL:VERSION;
+  if(learned){pilot.planner=(docs,a,b)=>plan(docs,a,b,adjust,joined?transfer:null);pilot.next=next;}
+  const version=joined?'joined-22.1':adjust?'turns-21.1':fine?'smooth-21.1':learned?MODEL:VERSION;
   const turns=fine?new TurnLog():null;
   let lastDraw=null;
   const onDraw=(now,budget,last)=>{
@@ -207,7 +208,7 @@ export function play({tour=null,extra={},study=original,learned=false,fine=false
     if(tour)Object.assign(change,{pair:tour.pair.id,reverse:tour.reverse,held:tour.hold});
     return {...change,continuous:true,epoch:1};
   }
-  runFamilyWorld($('world'),advance,observe,speed,()=>1,{onFirstFrame,...(fine?{between,onDraw}:{})}).catch(e=>{
+  runFamilyWorld($('world'),advance,observe,speed,()=>1,{onFirstFrame,...(fine?{between:joined?sample:between,onDraw}:{})}).catch(e=>{
     failed=true;
     $('problem').disabled=$('star').disabled=true;
     if(onFailure){onFailure(e);return;}
