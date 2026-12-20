@@ -347,9 +347,9 @@ test('path cold: never turns back, abandons or blames; it just hurries to the fa
   assert.deepEqual(chills(), [], 'and nobody was blamed for the cold');
 });
 
-test('path: edges reset only through the middle 40% of a leg, each favorite\'s own near it', () => {
+test('Path 24: edges reset only through the middle 40% of a leg, each favorite\'s own near it', () => {
   const ev = new Evolver(seeded(67));
-  ev.settings.motion = 'path';
+  ev.settings.motion = 'path24';
   ev.settings.strideSeconds = 100;
   const other = makeProject({ configs: project(1).configs, world: makeWorldSettings({ boundaryConditions: 0 }) });
   ev.setPool([{ name: 'other', project: other, likes: 1 }]);

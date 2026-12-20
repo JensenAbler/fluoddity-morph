@@ -3,7 +3,7 @@
 // no access to the GPU, particles, trails, or the favorite pool.
 import { makeProject } from '../project/project.ts';
 import { planTour22 } from './tour22.js';
-import { motionWindow, predict, response } from './motionWindow.js';
+import { motionWindow, predict, response, project } from './motionWindow.js';
 import weights from './motionWeights.js';
 
 const BLOCKS = 36;
@@ -28,21 +28,7 @@ function neutral(c) {
 // A minimum-norm change in the ten Fourier amplitudes, confined to the inside
 // of a leg. Use the local gradient of the axial response in still trails.
 // Both the unchanged proposal and a direct blend also compete.
-export function project(c, scale, need, lane, envelope, limit = lane === 4 ? 1.65 : 0.9) {
-  if (!need || !envelope || Math.abs(scale) < 1e-6) return c;
-  const rule = c.rule.slice(), grad = [];
-  let norm = 0;
-  for (let i = 0; i < 10; i++) {
-    const g = 2 * Math.sin((lane === 4 ? 1 : 1.3) * (1.2566 * i + 3.14159 * rule[8 * i + 7]));
-    norm += g * g;
-    grad.push(g);
-  }
-  const gain = Math.sign(scale * need) * envelope * Math.min(
-    limit / Math.sqrt(norm + 1e-6),
-    Math.abs(need) / (Math.abs(scale) * norm + 0.0001));
-  for (let i = 0; i < 10; i++) rule[8 * i + lane] += gain * grad[i];
-  return { ...c, rule };
-}
+export { project } from './motionWindow.js';
 
 function bend(c, goal, envelope) {
   const scale = 512 * c.globalForceMult * c.axialForce / 400;

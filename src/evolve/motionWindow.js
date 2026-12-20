@@ -42,3 +42,20 @@ export function predict(net, x) {
   const h = net.hidden.map(row => Math.tanh(dot(row, x)));
   return 1 / (1 + Math.exp(-dot(net.output, h)));
 }
+
+// Minimum-norm correction of one Fourier amplitude lane.
+export function project(c, scale, need, lane, envelope, limit = lane === 4 ? 1.65 : 0.9) {
+  if (!need || !envelope || Math.abs(scale) < 1e-6) return c;
+  const rule = c.rule.slice(), grad = [];
+  let norm = 0;
+  for (let i = 0; i < 10; i++) {
+    const g = 2 * Math.sin((lane === 4 ? 1 : 1.3) * (1.2566 * i + 3.14159 * rule[8 * i + 7]));
+    norm += g * g;
+    grad.push(g);
+  }
+  const gain = Math.sign(scale * need) * envelope * Math.min(
+    limit / Math.sqrt(norm + 1e-6),
+    Math.abs(need) / (Math.abs(scale) * norm + 0.0001));
+  for (let i = 0; i < 10; i++) rule[8 * i + lane] += gain * grad[i];
+  return { ...c, rule };
+}

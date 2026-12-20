@@ -69,19 +69,20 @@ test('preserve the phase and color changes on paths without a common braking eve
   }
 });
 
-test('studio uses 24 by default and switching versions preserves the current rule', () => {
+test('studio offers Path 24 and switching versions preserves the current rule', () => {
   const a = preset('Favorites/Sea Urchin'), b = preset('Favorites/Lantern Tide');
   const ev = new Evolver(() => 0.43);
+  ev.settings.motion = 'path24';
   ev.setPool([{ name: 'destination', project: b, likes: 1 }]);
   assert.ok(ev.start(a));
   const frame = ev.step(ev.settings.strideSeconds * 0.26)!;
   assert.equal(ev.debug().planner, 'path24');
   assert.deepEqual(frame.configs[0]!.rule, planPath24(a, b)!.at(0.26).configs[0]!.rule);
-  for (const motion of ['path23', 'tour22', 'classic', 'path'] as const) {
+  for (const motion of ['path23', 'tour22', 'classic', 'path24'] as const) {
     ev.settings.motion = motion;
     const switched = ev.step(0)!;
     assert.deepEqual(switched.configs[0]!.rule, frame.configs[0]!.rule);
-    assert.equal(ev.debug().planner, motion === 'path' ? 'path24' : motion);
+    assert.equal(ev.debug().planner, motion);
   }
   assert.equal(planPath24(a, a)!.code, 'hold');
   const invalid = makeProject({ ...b, configs: [{ ...b.configs[0]!, sensorGain: 1e40 }] });
