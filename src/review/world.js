@@ -6,7 +6,8 @@ import bloomDownsample from '../assembler/shaders/bloomDownsample.wgsl';
 import bloomUpsample from '../assembler/shaders/bloomUpsample.wgsl';
 import frameAssembly from '../assembler/shaders/frameAssembly.wgsl';
 const shader={entityUpdate,canvas:canvasShader,camBrush,bloomDownsample,bloomUpsample,frameAssembly};
-const W=512, H=1024, N=300000, STRIDE=14;
+import { ReviewClock, STRIDE } from './clock.js';
+const W=512, H=1024, N=300000;
   const FLAT=[
     ['sensor','gain angle distance mutation_scale'],
     ['force','global_mult drag strafe axial'],
@@ -39,6 +40,9 @@ export async function runWorld(canvas,doc,advance,observe){
     const c=doc.configs[0], config=pack(c), w=doc.world;
     let d, context, fault;
     const resources=[];
+    const clock=new ReviewClock();
+    const resetClock=()=>clock.reset();
+    document.addEventListener('visibilitychange',resetClock);
     try {
       const adapter=await navigator.gpu.requestAdapter();
 
@@ -139,22 +143,30 @@ export async function runWorld(canvas,doc,advance,observe){
       const readback=keep(d.createBuffer({size:32768,usage:usage.COPY_DST|usage.MAP_READ}));
       const watch=bind(probe,0,p,points);
       await check();
-      let end=0;
+      let end=-1, remaining=0, change;
       while(true){
         if(fault)throw fault;
-        await new Promise(resolve=>requestAnimationFrame(resolve));
+        const now=await new Promise(resolve=>requestAnimationFrame(resolve));
         if(document.hidden)continue;
-        const change=advance();
-        if(change.reset)end=0;
-        if(change.rule)d.queue.writeBuffer(cfg,0,new Float32Array(change.rule));
-        end+=STRIDE;
+        const steps=clock.take(now,remaining || STRIDE);
+        if(!steps)continue;
+        if(remaining===0) {
+          change=advance();
+          if(change.reset)end=-1;
+          if(change.rule)d.queue.writeBuffer(cfg,0,new Float32Array(change.rule));
+          remaining=STRIDE;
+        }
+        // Step zero initializes the field. Subsequent draws continue the
+        // same ping-pong buffers even on odd-numbered substeps.
+        const start=end+1;
+        end=Math.max(0,end)+steps;
+        remaining-=steps;
         const enc=d.createCommandEncoder();
         function draw(view,pipe,groups,load=false,n=1){
           const pass=enc.beginRenderPass({colorAttachments:[{view,loadOp:load?'load':'clear',
             storeOp:'store',clearValue:[0,0,0,pipe===brush||pipe===trail?0:1]}]});
           pass.setPipeline(pipe);groups.forEach((g,i)=>pass.setBindGroup(i,g));pass.draw(4,n);pass.end();
         }
-        const start=end===STRIDE?0:end-STRIDE+1;
         for(let k=start;k<=end;k++){
           const {ub,vb,cg,tg}=slots[k-start];
           iu[16]=iv[8]=k;
@@ -168,6 +180,11 @@ export async function runWorld(canvas,doc,advance,observe){
         for(const args of passes)draw(...args);
         draw(context.getCurrentTexture().createView(),assemble,display);
 
+        if(remaining>0) {
+          d.queue.submit([enc.finish()]);
+          await d.queue.onSubmittedWorkDone();
+          continue;
+        }
         const pass=enc.beginComputePass();
         pass.setPipeline(probe);pass.setBindGroup(0,watch);pass.dispatchWorkgroups(64);pass.end();
         enc.copyBufferToBuffer(points,0,readback,0,32768);
@@ -179,6 +196,7 @@ export async function runWorld(canvas,doc,advance,observe){
         observe(pos,change);
       }
     } finally {
+      document.removeEventListener('visibilitychange',resetClock);
       if(context)context.unconfigure();
       for(const r of resources)r.destroy();
       if(d)d.destroy();

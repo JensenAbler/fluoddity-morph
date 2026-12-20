@@ -5,6 +5,7 @@ import deltas from './children.json';
 import routes from './routes.json';
 import alternatives from './alternatives.json';
 import { encodeShareLink } from '../config/shareLink.ts';
+import { HZ } from './clock.js';
 import { runWorld } from './world.js';
 import { SESSION, Journey, completed, nextOpen, mergeApprovals } from './core.js';
 
@@ -111,6 +112,7 @@ function display(old=null) {
   const planned=onLeg && queue[index-1]===old && journey.frame>=journey.total;
   journey.start(item.rule,onLeg?old.id:null,planned?routes[index]:0,planned?alternatives[index]:1);
   journey.planned=planned;
+  journey.sourceName=onLeg?old.name:null;
   journey.initial=onLeg&&!planned ? Array.from(journey.startRule) : null;
   $('origin').textContent=onLeg?'From '+old.name:item.line;
   since=performance.now();
@@ -123,12 +125,12 @@ function observe(pos,change) {
   if(!ready && !stale) { $('loading').hidden=true; enable(true); }
   if(change.frame<=journey.total) {
     $('track').firstChild.style.width=(change.frame===journey.total?0:100*change.frame/journey.total)+'%';
-    if(change.frame===journey.total) $('origin').textContent=current().line+' · Arrived';
+    if(change.frame===journey.total) $('origin').textContent='Arrived · From '+journey.sourceName;
     else if(journey.paths.length>1) $('origin').textContent='Adjusting transition';
   }
 }
 function capture() {
-  return structuredClone({index:state.index,child:current().id,subject,
+  return structuredClone({index:state.index,child:current().id,subject,stepsPerSecond:HZ,
     elapsedMs:Math.round(performance.now()-since),...journey.snapshot(),
     planned:journey.planned,initial:journey.initial});
 }
@@ -152,7 +154,8 @@ $('up').onclick=()=>submit(1);
 $('down').onclick=()=>submit(-1);
 $('comment').onclick=()=>{
   draft=capture();
-  $('prompt').textContent=(subject==='creature'?'Creature · ':'Transition to ')+current().name;
+  $('prompt').textContent=subject==='creature'
+    ? 'Creature · '+current().name : journey.sourceName+' → '+current().name;
   $('words').value='';
   $('note').showModal();
   $('words').focus();

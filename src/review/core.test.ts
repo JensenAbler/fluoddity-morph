@@ -75,3 +75,37 @@ test('the approvals merge once and leave existing likes and fresh catalogs alone
   mergeApprovals(fake,approved);
   assert.deepEqual(JSON.parse(storage.get(POOL)).map((x:{likes:number})=>x.likes),[0,8,1]);
 });
+
+const clockFile='./clock.js';
+const { ReviewClock, STRIDE }=await import(clockFile);
+
+test('real-time review runs at 60 steps per second on different displays',()=>{
+  for(const fps of [24,30,60,90,120,144]){
+    const clock=new ReviewClock();
+    let n=0, remaining=STRIDE, samples=0;
+    for(let i=0;i<fps*14;i++) {
+      const steps=clock.take(i*1000/fps,remaining);
+      assert.ok(steps>=0 && steps<=remaining);
+      remaining-=steps;
+      n+=steps;
+      if(remaining===0){
+        samples++;
+        assert.equal(n,samples*14);
+        if(samples===56) assert.ok(Math.abs(i/fps-784/60)<0.06);
+        remaining=STRIDE;
+      }
+    }
+    assert.ok(Math.abs(n-840)<=2);
+  }
+});
+
+test('the clock drops background time and defers updates across a sample boundary',()=>{
+  const timer=new ReviewClock();
+  assert.equal(timer.take(0,14),1);
+  assert.equal(timer.take(1,13),0);
+  assert.equal(timer.take(50,1),1);
+  assert.equal(timer.take(51,14),2);
+  assert.equal(timer.take(30001,12),1);
+  timer.reset();
+  assert.equal(timer.take(30070,11),1);
+});
