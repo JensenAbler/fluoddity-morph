@@ -1,0 +1,20 @@
+@import './boomerang.css';
+.tour header{padding:2px 11px 2px 16px;gap:4px}
+.tour h1{gap:7px}
+.tour #hold{color:var(--lilac);background:#201d31;border-radius:22px;min-width:115px;font-weight:570;font-size:13px;gap:6px}
+.tour #hold[aria-pressed=true]{background:#18362e;color:var(--mint)}
+.tour #hold svg{width:17px;height:17px;stroke-width:1.9}
+.tour .direction{font-size:clamp(13px,3.9vw,18px)}
+.tour .direction span{white-space:nowrap}
+.tour #arrow{width:24px}
+.tour #open{padding-inline:5px}
+.tour #receipt{max-height:96%;overflow:auto}
+.tour summary{padding-block:11px;cursor:pointer;color:var(--lilac)}
+.tour nav a{display:block;border-top:1px solid #353247;text-decoration:none;padding:13px 0;font-size:14px;color:var(--lilac)}
+.tour nav a[aria-current]{color:var(--mint)}
+@media(max-width:355px){
+  .tour header{padding-inline:8px}
+  .tour #hold{font-size:12px;min-width:104px;padding-inline:6px}
+  .tour #open{font-size:12px}
+}
+@media(orientation:landscape) and (min-width:660px){.tour .direction{font-size:14px}}

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070d">
+  <title>Boomerang Tour · Fluoddity</title>
+  <link rel="stylesheet" href="./src/review/tour.css">
+</head>
+<body class="tour">
+  <svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="infinity" viewBox="0 0 32 24"><path d="M16 12c-3-4-5-7-8.5-7a7 7 0 0 0 0 14c6.5 0 11-14 17-14a7 7 0 0 1 0 14c-3.5 0-6-3.5-8.5-7Z"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4c5-5 9 4 15 0v10c-7 4-10-5-15 0"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <h1><svg aria-hidden="true" viewBox="0 0 32 24"><use href="#infinity"/></svg>Tour</h1>
+      <button id="hold" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 8a7 7 0 0 0-12-2L4 9m0-5v5h5M5 16a7 7 0 0 0 12 2l3-3m0 5v-5h-5"/></svg><span id="mode">Loop pair</span></button>
+      <button id="open" aria-label="Choose a pair or view recent marks" aria-haspopup="dialog">
+        <span id="number">Opening</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </header>
+    <section class="stage">
+      <canvas id="world" aria-label="Continuous live morph"></canvas>
+      <div id="loading" role="status">Opening the field…</div>
+      <div id="receipt" hidden>
+        <div class="line"><span id="ack" role="status"></span><button id="undo">Undo</button></div>
+        <div id="categories" hidden>
+          <button data-issue="stray">Strays stalled</button>
+          <button data-issue="scene">Scene stalled</button>
+          <button data-issue="momentum">Momentum</button>
+          <button data-issue="collapse">Collapse</button>
+          <button id="other">Add note</button>
+        </div>
+      </div>
+    </section>
+    <footer>
+      <div id="track" aria-hidden="true"><div id="line"></div><div id="dot"></div></div>
+      <div class="direction"><span id="a"></span>
+        <svg id="arrow" aria-hidden="true" viewBox="0 0 36 14"><path d="M1 7h32m-6-6 6 6-6 6"/></svg>
+        <span id="b"></span>
+      </div>
+      <div class="actions">
+        <button id="problem" disabled aria-label="Mark a problem">
+          <svg aria-hidden="true"><use href="#flag"/></svg>Problem<span id="problems">0</span>
+        </button>
+        <button id="star" disabled aria-label="Star this crossing">
+          <svg aria-hidden="true"><use href="#sun"/></svg>Star<span id="stars">0</span>
+        </button>
+      </div>
+      <div id="hint" role="status">Both marks keep the loop running</div>
+    </footer>
+  </main>
+  <dialog id="drawer" aria-labelledby="details">
+    <div class="line"><h2 id="details">Boomerang Tour</h2><button id="close">Done</button></div>
+    <p id="totals"></p>
+    <p id="direction"></p>
+    <p>Watch all ten pairs, then follow them back in reverse. Tap <strong>Loop pair</strong> to stay with these two. Resume tour continues from your next arrival.</p>
+    <details>
+      <summary>Start at another pair</summary>
+      <p>Choosing a pair opens a fresh field. Saved marks stay on Alpha.</p>
+      <nav id="pairs" aria-label="Start a new tour"></nav>
+    </details>
+    <p>Tap Star for a great crossing. Problem marks the moment immediately. You can then say what went wrong. If you tap just after a turn, the mark also includes the previous crossing.</p>
+    <p>Each turn begins in the field the last one left behind. Every 14 steps the pilot checks for stalls and can soften a detour. The speed slider changes playback, independently of the pilot.</p>
+    <h3>Recent marks</h3>
+    <div id="marks"></div>
+    <p id="privacy">Marks and compact movement summaries for each crossing sync to Alpha. Unmarked crossings carry no vote.</p>
+    <div class="line"><span id="sync"></span><button id="export">Export recent data</button></div>
+  </dialog>
+  <dialog id="note" aria-labelledby="prompt">
+    <form id="message">
+      <h2 id="prompt">What happened?</h2>
+      <textarea id="words" rows="4" aria-label="Describe the problem" maxlength="1200" required></textarea>
+      <div class="line"><button type="button" id="cancel">Cancel</button><button type="submit">Save note</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="./src/review/tourPage.js"></script>
+</body>
+</html>

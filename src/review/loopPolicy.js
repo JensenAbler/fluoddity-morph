@@ -13,12 +13,14 @@ const families=[
 ];
 // A new bend interpolates the assay descriptors between the two nearest knots.
 // The forecast then updates its strength from the LIVE particles every block.
-export function choose(leg,history,pressure=0) {
-  const forward=leg%2===1, dir=forward?'F':'R';
+export function choose(leg,history,pressure=0,pair=null) {
+  const forward=pair?!pair.reverse:leg%2===1, dir=forward?'F':'R';
+  const a=pair?pair.a:A, b=pair?pair.b:B;
+  const inputs=pair?pair.descriptors:descriptors;
   let best;
   for(const [key,via,peak] of families){
     const anchor=key==='G'?'C':'D';
-    const v=descriptors[dir+key], u=descriptors[dir+anchor];
+    const v=inputs[dir+key], u=inputs[dir+anchor];
     const mix=via ? .64+.36*((leg*.61803398875+key.charCodeAt(0)*.41421356237)%1) : 0;
     const level=round(key==='G' ? .45+mix*(peak-.45):mix*peak);
     const merit=taste(u.map((n,i)=>n+(v[i]-n)*mix));
@@ -30,26 +32,30 @@ export function choose(leg,history,pressure=0) {
     // No two-part ease through the rejected Mulberry region. Prefer a
     // straighter path if a previous leg finished in a compromised state.
     const score=merit-penalty-(via ? .20*pressure : 0);
-    if(!best||score>best.score)best={dir,line:forward?A:B,name:forward?B:A,via,
+    if(!best||score>best.score)best={dir,line:forward?a:b,name:forward?b:a,via,
       code:dir+key,peak:level,merit:round(merit),score};
   }
   return best;
 }
 export class Pilot {
-  constructor(parents) {
+  constructor(parents,tour=null) {
+    this.tour=tour;
     this.parents=parents;
     this.step=0;this.leg=0;this.pressure=0;this.memory=[];
     this.trace=new CrossingTrace();
   }
   // Called once before the first draw of each 14-step interval.
   next() {
-    if(this.step<WARM)return {doc:this.parents[A],leg:0,block:0,route:'seed',line:A,name:B,
+    if(this.step<WARM){
+      const line=this.tour?.pair.a??A, name=this.tour?.pair.b??B;
+      return {doc:this.parents[line],leg:0,block:0,route:'seed',line,name,
       amount:0,alarm:0,pressure:0,merit:0,peak:0};
+    }
     const leg=1+Math.floor((this.step-WARM)/LENGTH);
     const j=1+((this.step-WARM)%LENGTH)/14;
     if(leg!==this.leg){
       this.leg=leg;
-      this.pick=choose(leg,this.memory,this.pressure);
+      this.pick=choose(leg,this.memory,this.pressure,this.tour?.next(leg));
       this.memory.push(this.pick);
       if(this.memory.length>6)this.memory.shift();
       this.trace.reset();

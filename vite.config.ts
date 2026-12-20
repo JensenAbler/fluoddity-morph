@@ -60,6 +60,7 @@ export default defineConfig({
         nursery2: path.join(here, 'nursery2.html'),
         undertow: path.join(here, 'undertow.html'),
         boomerang: path.join(here, 'boomerang.html'),
+        tour: path.join(here, 'tour.html'),
       },
     },
   },

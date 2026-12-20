@@ -1,10 +1,11 @@
 export const STUDY='boomerang-17';
-const PREFIX='fluoddity.'+STUDY+'.pending.';
+
 
 // Use separate event keys so a reload or a second tab cannot replace an outbox.
 // Only explicit marks and edits survive an extended offline period unbounded.
 // Background data are expendable. Unacknowledged marks can also be exported.
-export function mailbox(storage,send,notify=()=>{}) {
+export function mailbox(storage,send,notify=()=>{},study=STUDY) {
+  const PREFIX='fluoddity.'+study+'.pending.';
   const pending=new Map();
   let busy=false, durable=!!storage, missed=0, background=0;
   const state=()=>({pending:pending.size,busy,durable,missed});
@@ -16,7 +17,7 @@ export function mailbox(storage,send,notify=()=>{}) {
       let e;
       try{e=JSON.parse(storage.getItem(k));}
       catch{continue;} // One damaged entry must not hide later feedback.
-      if(e?.study!==STUDY || k!==PREFIX+e.eventId || !/^[0-9a-f]{32}$/.test(e.sid))continue;
+      if(e?.study!==study || k!==PREFIX+e.eventId || !/^[0-9a-f]{32}$/.test(e.sid))continue;
       pending.set(e.eventId,e);
       if(e.type==='morph-pass')background++;
     }
