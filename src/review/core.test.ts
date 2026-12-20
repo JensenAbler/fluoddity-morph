@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+// Load the same ES module as the browser.
+const src = './core.js';
+const { Journey, measure, completed, nextOpen, mergeApprovals, POOL, interpolate } = await import(src);
+const data = (file:string) => JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
+const a = new Float32Array(80).fill(0.3), b = new Float32Array(80).fill(0.8);
+const anchors = [a,b,new Float32Array(80)];
+
+test('roundtrip all 360 controllers and pair plans',()=>{
+  const parent=data('../../configs/Jensen/Indigo-flame-society.json').configs[0].rule;
+  const children=data('children.json'), routes=data('routes.json'), backup=data('alternatives.json');
+  assert.equal(children.length,360);
+  const digest=createHash('sha256'), ids=new Set<string>();
+  for(let i=0;i<children.length;i++) {
+    const [id,,,edits]=children[i];
+    ids.add(id);
+    digest.update(new Float32Array(Object.assign([...parent],edits)));
+    for(const code of [routes[i],backup[i]]) assert.ok(Number.isInteger(code)&&code>=0&&code<6);
+    if(i>0) assert.notEqual(routes[i],backup[i]);
+  }
+  assert.equal(ids.size,360);
+  assert.equal(digest.digest('hex'),'3af62228d35db09dfc51161a25608644348ea06c4ef0b814384e80ac4db9ee1c');
+});
+
+test('all paths use exact endpoints and preserve intervening weights on interruption',()=>{
+  for(let code=0;code<6;code++) {
+    assert.equal(interpolate(a,b,anchors,code,0),a);
+    assert.equal(interpolate(a,b,anchors,code,1),b);
+    const trip=new Journey(anchors);
+    trip.start(a);
+    assert.equal(trip.next().reset,true);
+    trip.start(b,'one',code);
+    for(let i=1;i<=26;i++) assert.equal(trip.next().reset,false);
+    const intermediate=trip.rule;
+    trip.start(a,'two',0);
+    assert.equal(trip.startRule,intermediate);
+    for(let i=1;i<=56;i++) assert.equal(trip.next().reset,false);
+    assert.equal(trip.rule,a);
+    assert.equal(trip.next().rule,null);
+  }
+});
+
+test('motion wraps and sustained low motion triggers a bounded reroute',()=>{
+  const prev=measure([255,511],null);
+  const now=measure([-255,-511],prev);
+  assert.ok(Math.abs(now.input[0]-Math.sqrt(8))<1e-6);
+  const trip=new Journey(anchors);
+  trip.start(a);
+  trip.observe([1,1],trip.next());
+  trip.start(b,'source',0,4);
+  for(let i=0;i<60;i++) trip.observe([1,1],trip.next());
+  assert.equal(trip.paths.length,3);
+  assert.equal(trip.paths[1][1],4);
+  assert.equal(trip.rule,b);
+  assert.equal(trip.next().rule,null);
+});
+
+test('ratings, comment-only reviews, undo and completion',()=>{
+  const reviews=[{eventId:'a',index:0,vote:1},{eventId:'b',index:1,comment:'shape'}];
+  assert.equal(nextOpen(completed(reviews),1,2),2);
+  assert.equal(nextOpen(completed([...reviews,{undo:'a'}]),1,2),0);
+});
+test('the approvals merge once and leave existing likes and fresh catalogs alone',()=>{
+  const storage=new Map();
+  const fake={getItem:(k:string)=>storage.get(k),setItem:(k:string,v:string)=>storage.set(k,v)};
+  const approved=[['First',{}],['Two words',{}]];
+  mergeApprovals(fake,approved);
+  assert.equal(storage.size,0);
+  storage.set(POOL,JSON.stringify([{name:'Two-words',likes:0},{name:'Keep',likes:8}]));
+  mergeApprovals(fake,approved);
+  mergeApprovals(fake,approved);
+  assert.deepEqual(JSON.parse(storage.get(POOL)).map((x:{likes:number})=>x.likes),[0,8,1]);
+});

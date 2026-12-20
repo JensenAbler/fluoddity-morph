@@ -1,0 +1,186 @@
+// One persistent WebGPU world. Replace the controller, never the trail or the particles.
+import entityUpdate from '../particleSystem/shaders/entityUpdate.wgsl';
+import canvasShader from '../particleSystem/shaders/canvas.wgsl';
+import camBrush from '../camera/shaders/camBrush.wgsl';
+import bloomDownsample from '../assembler/shaders/bloomDownsample.wgsl';
+import bloomUpsample from '../assembler/shaders/bloomUpsample.wgsl';
+import frameAssembly from '../assembler/shaders/frameAssembly.wgsl';
+const shader={entityUpdate,canvas:canvasShader,camBrush,bloomDownsample,bloomUpsample,frameAssembly};
+const W=512, H=1024, N=300000, STRIDE=14;
+  const FLAT=[
+    ['sensor','gain angle distance mutation_scale'],
+    ['force','global_mult drag strafe axial'],
+    ['misc','lateral hazard_rate cohorts mutation_seed'],
+    ['force2','gravity_force gravity_strafe initial_conditions cohort_fences'],
+    ['misc2','color_sensitivity color_by_cohort sensor_angle_jitter sensor_distance_jitter'],
+    ['misc3','radial_gravity gravity_trails color_offset trail_weight']
+  ];
+  function pack(c) {
+    if(!Array.isArray(c?.rule)||c.rule.length!==80||!c.rule.every(Number.isFinite)||
+       c.misc.cohorts!==1||c.sensor.mutation_scale!==0) {
+      throw Error('The preview needs one frozen child rule.');
+    }
+    const x=new Float32Array(108), ints=new Int32Array(x.buffer);
+    x.set(c.rule);
+    let i=80;
+    for (const [kind,keys] of FLAT) for(const key of keys.split(' ')) {
+      const v=Number(c[kind][key]);
+      if(!Number.isFinite(v)) throw Error('Incomplete rule settings.');
+      if([90,94,95,97,100].includes(i))ints[i]=v;
+      else x[i]=v;
+      i++;
+    }
+    return x;
+  }
+
+export async function runWorld(canvas,doc,advance,observe){
+    const RW=840, RH=1680;
+    if(!navigator.gpu)throw Error('WebGPU is unavailable. Open this page in Safari or Chrome with WebGPU enabled.');
+    const c=doc.configs[0], config=pack(c), w=doc.world;
+    let d, context, fault;
+    const resources=[];
+    try {
+      const adapter=await navigator.gpu.requestAdapter();
+
+      if(!adapter)throw Error('No WebGPU adapter. Try Safari or a WebGPU browser.');
+      d=await adapter.requestDevice();
+
+      d.lost.then(info=>{fault=Error(info.message||'Graphics device lost.');});
+      d.addEventListener('uncapturederror', e=>{fault=e.error; e.preventDefault();});
+      d.pushErrorScope('validation');
+      d.pushErrorScope('out-of-memory');
+      async function check() {
+        const oom=await d.popErrorScope(), validation=await d.popErrorScope();
+        if(oom||validation||fault)throw (oom||validation||fault);
+      }
+      const usage=GPUBufferUsage, tex=GPUTextureUsage;
+      const keep=r=>{resources.push(r);return r;};
+      const storage=size=>keep(d.createBuffer({size,usage:usage.STORAGE}));
+      function upload(arr,u=usage.UNIFORM) {
+        const b=keep(d.createBuffer({size:arr.byteLength,usage:u|usage.COPY_DST}));
+        d.queue.writeBuffer(b,0,arr);
+        return b;
+      }
+      function texture(x,y,format='rgba16float'){
+        return keep(d.createTexture({size:[x,y,1],format,usage:tex.TEXTURE_BINDING|tex.RENDER_ATTACHMENT})).createView();
+      }
+      function bind(pipe,index,...entries){
+        return d.createBindGroup({layout:pipe.getBindGroupLayout(index),entries:entries.map((r,binding)=>({
+          binding,resource:r instanceof GPUBuffer ? {buffer:r}:r
+        }))});
+      }
+      const modules={};
+      for(const [k,code] of Object.entries(shader))modules[k]=d.createShaderModule({label:k,code});
+      const blend={srcFactor:'one',dstFactor:'one',operation:'add'};
+      const render=(name,entryPoint='fullscreen_vs',format='rgba16float',add=false)=>{
+        const module=modules[name],target={format};
+        if(add)target.blend={color:blend,alpha:blend};
+        return d.createRenderPipelineAsync({label:name,layout:'auto',vertex:{module,entryPoint},
+          fragment:{module,entryPoint:'fs_main',targets:[target]},primitive:{topology:'triangle-strip'}});
+      };
+      const format=navigator.gpu.getPreferredCanvasFormat();
+      const [comp,trail,brush,down,up,assemble]=await Promise.all([
+        d.createComputePipelineAsync({label:'entityUpdate',layout:'auto',compute:{
+          module:modules.entityUpdate,entryPoint:'main',constants:{CONFIG_PER_COHORT:1}}}),
+        render('canvas','vs_main','rg16float'),render('camBrush','vs_main','rgba16float',true),
+        render('bloomDownsample'),render('bloomUpsample','fullscreen_vs','rgba16float',true),
+        render('frameAssembly','fullscreen_vs',format)
+      ]);
+
+
+      canvas.width=RW;canvas.height=RH;
+      context=canvas.getContext('webgpu');
+      if(!context)throw Error('This browser cannot display WebGPU frames.');
+      context.configure({device:d,format,alphaMode:'opaque'});
+      const p=storage(32*N),cfg=upload(config,usage.STORAGE),free=storage(4*(N+1)),splat=storage(8*W*H);
+      const u=new Float32Array(24),iu=new Int32Array(u.buffer),v=new Float32Array(12),iv=new Int32Array(v.buffer);
+      u.set([w.trail_persistence,w.trail_diffusion,Math.SQRT1_2]);
+      iu.set([1,w.boundary_conditions],3);u.set([W,H,1,1],8);v.set(u.subarray(0,8));
+      const slots=Array.from({length:STRIDE+1},()=>{
+        const ub=upload(u),vb=upload(v);
+        return {ub,vb,cg:bind(comp,0,p,cfg,ub,free,splat),tg:bind(trail,0,vb,splat)};
+      });
+      const field=[texture(W,H,'rg16float'),texture(W,H,'rg16float')],dummy=texture(1,1);
+      const addr=w.boundary_conditions===1?'repeat':'clamp-to-edge';
+      const sampler=a=>d.createSampler({magFilter:'linear',minFilter:'linear',addressModeU:a,addressModeV:a});
+      const sample=sampler(addr),linear=sampler('clamp-to-edge');
+      const cu=field.map(t=>bind(comp,1,t,sample,dummy,sample,dummy));
+      const tu=field.map(t=>bind(trail,1,t,sample));
+      const cam=new Float32Array(176);
+      cam.set([W,H,RW,RH,0,0,1,0,1.5,.045]);new Int32Array(cam.buffer)[12]=Number(c.misc2.color_by_cohort);
+      cam[13]=-1;
+      for(let i=16;i<cam.length;i+=4)cam.set([0,0,c.misc2.color_sensitivity,c.misc3.color_offset],i);
+      const camBind=bind(brush,0,upload(cam),p);
+      const hdr=texture(RW,RH),mips=[hdr],sizes=[[RW,RH]],passes=[];
+      let mw=RW,mh=RH;
+      for(let i=0;i<5;i++){
+        const vals=new Float32Array([1/mw,1/mh,.2,0]);new Int32Array(vals.buffer)[3]=i===0?1:0;
+        mw=Math.max(1,mw>>1);mh=Math.max(1,mh>>1);sizes.push([mw,mh]);
+        const dst=texture(mw,mh);mips.push(dst);
+        passes.push([dst,down,[bind(down,0,upload(vals),mips[i],linear)]]);
+      }
+      for(let i=5;i>1;i--){
+        const [x,y]=sizes[i];
+        passes.push([mips[i-1],up,[bind(up,0,upload(new Float32Array([1/x,1/y,1,0])),mips[i],linear)],true]);
+      }
+      const a=new Float32Array(32);
+      a.set([W,H,RW,RH,0,0,1,0,.1,2,2.5]);a[19]=1;a[24]=a[25]=1;
+      const display=[bind(assemble,0,upload(a)),bind(assemble,1,hdr,mips[1],dummy,linear)];
+
+      const sampleModule=d.createShaderModule({code:`
+        @group(0) @binding(0) var<storage,read> body:array<vec4f>;
+        @group(0) @binding(1) var<storage,read_write> positions:array<vec2f>;
+        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u){
+          let i=(id.x*300000u)/4096u;
+          positions[id.x]=body[i*2u].xy * 362.038672;
+        }`});
+      const probe=await d.createComputePipelineAsync({layout:'auto',compute:{module:sampleModule,entryPoint:'main'}});
+      const points=keep(d.createBuffer({size:32768,usage:usage.STORAGE|usage.COPY_SRC}));
+      const readback=keep(d.createBuffer({size:32768,usage:usage.COPY_DST|usage.MAP_READ}));
+      const watch=bind(probe,0,p,points);
+      await check();
+      let end=0;
+      while(true){
+        if(fault)throw fault;
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        if(document.hidden)continue;
+        const change=advance();
+        if(change.reset)end=0;
+        if(change.rule)d.queue.writeBuffer(cfg,0,new Float32Array(change.rule));
+        end+=STRIDE;
+        const enc=d.createCommandEncoder();
+        function draw(view,pipe,groups,load=false,n=1){
+          const pass=enc.beginRenderPass({colorAttachments:[{view,loadOp:load?'load':'clear',
+            storeOp:'store',clearValue:[0,0,0,pipe===brush||pipe===trail?0:1]}]});
+          pass.setPipeline(pipe);groups.forEach((g,i)=>pass.setBindGroup(i,g));pass.draw(4,n);pass.end();
+        }
+        const start=end===STRIDE?0:end-STRIDE+1;
+        for(let k=start;k<=end;k++){
+          const {ub,vb,cg,tg}=slots[k-start];
+          iu[16]=iv[8]=k;
+          d.queue.writeBuffer(ub,0,u);d.queue.writeBuffer(vb,0,v);
+          const step=enc.beginComputePass();
+          step.setPipeline(comp);step.setBindGroup(0,cg);step.setBindGroup(1,cu[k%2]);
+          step.dispatchWorkgroups(Math.ceil(N/256));step.end();
+          draw(field[1-k%2],trail,[tg,tu[k%2]]);
+        }
+        draw(hdr,brush,[camBind],false,N);
+        for(const args of passes)draw(...args);
+        draw(context.getCurrentTexture().createView(),assemble,display);
+
+        const pass=enc.beginComputePass();
+        pass.setPipeline(probe);pass.setBindGroup(0,watch);pass.dispatchWorkgroups(64);pass.end();
+        enc.copyBufferToBuffer(points,0,readback,0,32768);
+        d.queue.submit([enc.finish()]);
+        await readback.mapAsync(GPUMapMode.READ);
+        const pos=new Float32Array(readback.getMappedRange()).slice();
+        readback.unmap();
+        if(fault)throw fault;
+        observe(pos,change);
+      }
+    } finally {
+      if(context)context.unconfigure();
+      for(const r of resources)r.destroy();
+      if(d)d.destroy();
+    }
+}

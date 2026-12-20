@@ -596,6 +596,10 @@
           "path": "Jensen/Gas-blue-flame.json"
         },
         {
+          "name": "Glasswing",
+          "path": "Jensen/Glasswing.json"
+        },
+        {
           "name": "Gloop",
           "path": "Jensen/Gloop.json"
         },
@@ -606,6 +610,10 @@
         {
           "name": "Introspection",
           "path": "Jensen/Introspection.json"
+        },
+        {
+          "name": "Lightning Orchard",
+          "path": "Jensen/Lightning Orchard.json"
         },
         {
           "name": "Liquid Crystals",

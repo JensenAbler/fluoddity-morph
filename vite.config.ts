@@ -34,7 +34,8 @@ export default defineConfig({
   server: { port: 5173 },
   build: {
     target: 'esnext',
-    // TWO ENTRY POINTS, two apps over one engine.
+    // Three entry points share the simulation shaders.
+    // review.html is the continuous morph review timeline.
     //
     //   index.html  the studio -- discover species
     //   sand.html   the sand modality -- play with them
@@ -51,6 +52,7 @@ export default defineConfig({
       input: {
         main: path.join(here, 'index.html'),
         sand: path.join(here, 'sand.html'),
+        review: path.join(here, 'review.html'),
       },
     },
   },

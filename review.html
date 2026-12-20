@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05050a">
+  <title>Morph review · Fluoddity</title>
+  <link rel="stylesheet" href="./src/review/style.css">
+</head>
+<body>
+  <svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="hand" viewBox="0 0 24 24"><path d="M6.5 10H3v11h3.5zM6.5 11c4-2.8 5-5.5 5-8.1a1 1 0 0 1 1-1c2.9.1 3.2 3.2 2 7.2h5c1.4 0 2 1.1 1.8 2.4l-1.6 7.2a3 3 0 0 1-3 2.3H11c-1.6 0-3-.3-4.5-.9"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M8.5 19 3 22l1.2-5.2A9.4 8.5 0 1 1 8.5 19ZM8 10h8m-8 4h5"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m9 4-6 6 6 6m-6-6h11q7 0 7 8"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h11"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <div class="row">
+        <button id="sessions" aria-haspopup="dialog"><svg><use href="#menu"/></svg><span id="session">Sessions</span></button>
+        <span id="progress"></span>
+        <button id="undo" disabled><svg><use href="#back"/></svg>Undo</button>
+      </div>
+      <div id="segments" aria-hidden="true"></div>
+    </header>
+    <section class="stage">
+      <canvas id="world" aria-label="Live particle simulation"></canvas>
+      <div id="loading" role="status">Waking the field…</div>
+    </section>
+    <footer>
+      <div class="row title">
+        <div><div id="origin"></div><h1 id="name" aria-live="polite"></h1></div>
+        <button id="replay" title="Restart this creature from seed"><svg><use href="#again"/></svg>Restart</button>
+      </div>
+      <div id="track"><i></i></div>
+      <div class="row subject" id="target">
+        <span>Review</span>
+        <button id="creature" aria-pressed="true">Creature</button>
+        <button id="transition" aria-pressed="false" disabled>Transition</button>
+      </div>
+      <div class="row actions" id="actions">
+        <button id="down" aria-label="Thumbs down" disabled><svg><use href="#hand"/></svg></button>
+        <button id="comment" disabled><svg><use href="#bubble"/></svg>Comment</button>
+        <button id="up" aria-label="Thumbs up" disabled><svg><use href="#hand"/></svg></button>
+      </div>
+      <div id="status" aria-live="polite"></div>
+    </footer>
+  </main>
+  <dialog id="note">
+    <form id="message">
+      <h2 id="prompt">Comment</h2>
+      <textarea id="words" rows="4" maxlength="1500" placeholder="What caught your eye?" required aria-label="Your comment"></textarea>
+      <div class="row"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">Send &amp; advance</button></div>
+    </form>
+  </dialog>
+  <dialog id="drawer">
+    <div class="row"><h2>Review timeline</h2><button id="close">Close</button></div>
+    <p id="count"></p>
+    <p>Watch as long as you like. Each vote or submitted comment moves forward once. Choose Transition to rate the handoff. Restart opens the current creature from its seed.</p>
+    <div id="list"></div>
+    <p id="privacy">Your place is saved in this browser. Ratings, comments and motion samples sync privately to Alpha. Opening a session starts its next unrated creature from seed.</p>
+    <div class="row"><button id="download">Export feedback</button><a id="studio" target="_blank" rel="noopener">Open in studio ↗</a></div>
+  </dialog>
+  <script type="module" src="./src/review/app.js"></script>
+</body>
+</html>
