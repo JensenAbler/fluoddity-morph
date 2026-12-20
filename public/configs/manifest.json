@@ -537,6 +537,291 @@
       ]
     },
     {
+      "name": "Favorites",
+      "entries": [
+        {
+          "name": "Astral Bloom",
+          "path": "Favorites/Astral Bloom.json"
+        },
+        {
+          "name": "Bell Current",
+          "path": "Favorites/Bell Current.json"
+        },
+        {
+          "name": "Bellflower",
+          "path": "Favorites/Bellflower.json"
+        },
+        {
+          "name": "Blue Comet",
+          "path": "Favorites/Blue Comet.json"
+        },
+        {
+          "name": "Brain Coral",
+          "path": "Favorites/Brain Coral.json"
+        },
+        {
+          "name": "Bubble Knot",
+          "path": "Favorites/Bubble Knot.json"
+        },
+        {
+          "name": "Cherry Loom",
+          "path": "Favorites/Cherry Loom.json"
+        },
+        {
+          "name": "Clockbreaker",
+          "path": "Favorites/Clockbreaker.json"
+        },
+        {
+          "name": "Comet Grass",
+          "path": "Favorites/Comet Grass.json"
+        },
+        {
+          "name": "Comet Seeds",
+          "path": "Favorites/Comet Seeds.json"
+        },
+        {
+          "name": "Confetti Eels",
+          "path": "Favorites/Confetti Eels.json"
+        },
+        {
+          "name": "Copper Vines",
+          "path": "Favorites/Copper Vines.json"
+        },
+        {
+          "name": "Crinkle Rose",
+          "path": "Favorites/Crinkle Rose.json"
+        },
+        {
+          "name": "Crumple",
+          "path": "Favorites/Crumple.json"
+        },
+        {
+          "name": "Curl Colony",
+          "path": "Favorites/Curl Colony.json"
+        },
+        {
+          "name": "Ember Wake",
+          "path": "Favorites/Ember Wake.json"
+        },
+        {
+          "name": "Firecracker",
+          "path": "Favorites/Firecracker.json"
+        },
+        {
+          "name": "Firefly Knot",
+          "path": "Favorites/Firefly Knot.json"
+        },
+        {
+          "name": "Foam Coral",
+          "path": "Favorites/Foam Coral.json"
+        },
+        {
+          "name": "Garnet Rain",
+          "path": "Favorites/Garnet Rain.json"
+        },
+        {
+          "name": "Gentle Echo",
+          "path": "Favorites/Gentle Echo.json"
+        },
+        {
+          "name": "Glacier",
+          "path": "Favorites/Glacier.json"
+        },
+        {
+          "name": "Green Thread",
+          "path": "Favorites/Green Thread.json"
+        },
+        {
+          "name": "Halo Break",
+          "path": "Favorites/Halo Break.json"
+        },
+        {
+          "name": "Hidden Sea",
+          "path": "Favorites/Hidden Sea.json"
+        },
+        {
+          "name": "Honey Lotus",
+          "path": "Favorites/Honey Lotus.json"
+        },
+        {
+          "name": "Iris Choir",
+          "path": "Favorites/Iris Choir.json"
+        },
+        {
+          "name": "Jellybell",
+          "path": "Favorites/Jellybell.json"
+        },
+        {
+          "name": "Kelp Bed",
+          "path": "Favorites/Kelp Bed.json"
+        },
+        {
+          "name": "Kelp Snake",
+          "path": "Favorites/Kelp Snake.json"
+        },
+        {
+          "name": "Lantern Tide",
+          "path": "Favorites/Lantern Tide.json"
+        },
+        {
+          "name": "Leaf Vein",
+          "path": "Favorites/Leaf Vein.json"
+        },
+        {
+          "name": "Lily Pad",
+          "path": "Favorites/Lily Pad.json"
+        },
+        {
+          "name": "Live Wire",
+          "path": "Favorites/Live Wire.json"
+        },
+        {
+          "name": "Lunar Lace",
+          "path": "Favorites/Lunar Lace.json"
+        },
+        {
+          "name": "Marble",
+          "path": "Favorites/Marble.json"
+        },
+        {
+          "name": "Midnight Sky",
+          "path": "Favorites/Midnight Sky.json"
+        },
+        {
+          "name": "Moon Jelly",
+          "path": "Favorites/Moon Jelly.json"
+        },
+        {
+          "name": "Night Sail",
+          "path": "Favorites/Night Sail.json"
+        },
+        {
+          "name": "Orbit",
+          "path": "Favorites/Orbit.json"
+        },
+        {
+          "name": "Paisley",
+          "path": "Favorites/Paisley.json"
+        },
+        {
+          "name": "Pearls",
+          "path": "Favorites/Pearls.json"
+        },
+        {
+          "name": "Peony",
+          "path": "Favorites/Peony.json"
+        },
+        {
+          "name": "Pomegranate",
+          "path": "Favorites/Pomegranate.json"
+        },
+        {
+          "name": "Reef Break",
+          "path": "Favorites/Reef Break.json"
+        },
+        {
+          "name": "Ribbon Maze",
+          "path": "Favorites/Ribbon Maze.json"
+        },
+        {
+          "name": "Ribbon Sail",
+          "path": "Favorites/Ribbon Sail.json"
+        },
+        {
+          "name": "Rose Flow",
+          "path": "Favorites/Rose Flow.json"
+        },
+        {
+          "name": "Saffron Coral",
+          "path": "Favorites/Saffron Coral.json"
+        },
+        {
+          "name": "Scale Garden",
+          "path": "Favorites/Scale Garden.json"
+        },
+        {
+          "name": "Sea Urchin",
+          "path": "Favorites/Sea Urchin.json"
+        },
+        {
+          "name": "Seashell Drift",
+          "path": "Favorites/Seashell Drift.json"
+        },
+        {
+          "name": "Shell Bloom",
+          "path": "Favorites/Shell Bloom.json"
+        },
+        {
+          "name": "Silk Fan",
+          "path": "Favorites/Silk Fan.json"
+        },
+        {
+          "name": "Silk Tangle",
+          "path": "Favorites/Silk Tangle.json"
+        },
+        {
+          "name": "Silk Undertow",
+          "path": "Favorites/Silk Undertow.json"
+        },
+        {
+          "name": "Slipstream",
+          "path": "Favorites/Slipstream.json"
+        },
+        {
+          "name": "Spindle",
+          "path": "Favorites/Spindle.json"
+        },
+        {
+          "name": "Spoke Bloom",
+          "path": "Favorites/Spoke Bloom.json"
+        },
+        {
+          "name": "Star Reef",
+          "path": "Favorites/Star Reef.json"
+        },
+        {
+          "name": "Star Wave",
+          "path": "Favorites/Star Wave.json"
+        },
+        {
+          "name": "Starburst",
+          "path": "Favorites/Starburst.json"
+        },
+        {
+          "name": "Thumbprint",
+          "path": "Favorites/Thumbprint.json"
+        },
+        {
+          "name": "Thunderhead",
+          "path": "Favorites/Thunderhead.json"
+        },
+        {
+          "name": "Tussock",
+          "path": "Favorites/Tussock.json"
+        },
+        {
+          "name": "Velvet Surge",
+          "path": "Favorites/Velvet Surge.json"
+        },
+        {
+          "name": "Violet Glow",
+          "path": "Favorites/Violet Glow.json"
+        },
+        {
+          "name": "Wanderer",
+          "path": "Favorites/Wanderer.json"
+        },
+        {
+          "name": "Whisker Pearls",
+          "path": "Favorites/Whisker Pearls.json"
+        },
+        {
+          "name": "Whorl Rose",
+          "path": "Favorites/Whorl Rose.json"
+        }
+      ]
+    },
+    {
       "name": "Jensen",
       "entries": [
         {

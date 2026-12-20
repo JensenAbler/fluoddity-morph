@@ -169,6 +169,13 @@ import { ReversalGuard, guardConfig } from '../telemetry/reversalGuard.ts';
 import { PictureProbe } from '../telemetry/pictureProbe.ts';
 import { UiUsage } from '../telemetry/uiUsage.ts';
 import { HOME_CATEGORY, SEED_LIKES } from '../evolve/seedPool.ts';
+import {
+  FAVORITES_CATEGORY,
+  loadImported,
+  normName,
+  pendingFavorites,
+  saveImported,
+} from '../evolve/favoritesInbox.ts';
 import { clearPool, loadPool, savePool } from '../evolve/poolStore.ts';
 import { type GpuDeriver, createGpuDeriver } from '../archive/gpuDeriver.ts';
 import deriveRuleSource from '../particleSystem/shaders/deriveRule.wgsl';
@@ -2305,6 +2312,7 @@ export class Orchestrator implements CommandBus {
     const stored = loadPool();
     if (stored !== null && stored.length > 0) {
       this.evolver.setPool(stored);
+      await this.addShippedFavorites();
       this.evolver.ready = true;
       return;
     }
@@ -2364,6 +2372,40 @@ export class Orchestrator implements CommandBus {
     this.evolver.setPool(seeds);
     this.evolver.ready = true;
     if (seeds.length > 0) this.persistPool();
+    // A fresh pool already holds every shipped favorite, so none is pending.
+    const favorites = this.store.catalog().categories[FAVORITES_CATEGORY] ?? [];
+    saveImported([...loadImported(), ...favorites]);
+  }
+
+  /**
+   * Add shipped favorites (`configs/Favorites/`) to a pool this browser
+   * already had, once each. See `favoritesInbox.ts`. A favorite that fails to
+   * load is left unmarked, so the next visit tries it again.
+   */
+  private async addShippedFavorites(): Promise<void> {
+    const favorites = this.store.catalog().categories[FAVORITES_CATEGORY] ?? [];
+    if (favorites.length === 0) return;
+    const imported = loadImported();
+    const pool = this.evolver.attractors.map((a) => a.name);
+    for (const name of favorites) if (pool.some((p) => normName(p) === normName(name))) imported.add(normName(name));
+    let added = 0;
+    for (const name of pendingFavorites(favorites, pool, imported)) {
+      try {
+        const entry = this.store.entry(FAVORITES_CATEGORY, name);
+        if (entry === null) continue;
+        const parsed = await this.store.read(entry);
+        const project = makeProject({ configs: parsed.configs, world: parsed.world, name });
+        const baked = await this.bakeAttractor(project);
+        imported.add(normName(name));
+        if (baked.configs[0]!.rule.every((v) => v === 0)) continue;
+        this.evolver.add(name, baked, SEED_LIKES[normName(name)] ?? 1);
+        added++;
+      } catch (err: unknown) {
+        console.warn(`Skipped favorite ${name}:`, err);
+      }
+    }
+    saveImported(imported);
+    if (added > 0) this.persistPool();
   }
 
   private persistPool(): void {

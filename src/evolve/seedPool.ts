@@ -6,6 +6,13 @@
  */
 export const SEED_LIKES: Readonly<Record<string, number>> = {
   'indigo flame society': 3,
+  // Favorites Jensen said he loved in the review comments (Dec 20): twice the
+  // pull of a thumbs-up. See configs/Favorites and favoritesInbox.ts.
+  paisley: 2,
+  'whisker pearls': 2,
+  'night sail': 2,
+  'gentle echo': 2,
+  'iris choir': 2,
   // MUTED (♥0): presets outside the flames' physics family that the freeze
   // notes clustered around. The crystal-type presets that share the flames'
   // family (Crystal, Crystal2, Pseudocrystal, Tension, Medley, Medusa) are
