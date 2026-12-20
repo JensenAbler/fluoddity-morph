@@ -28,7 +28,7 @@ function neutral(c) {
 // A minimum-norm change in the ten Fourier amplitudes, confined to the inside
 // of a leg. Use the local gradient of the axial response in still trails.
 // Both the unchanged proposal and a direct blend also compete.
-function project(c, scale, need, lane, envelope) {
+export function project(c, scale, need, lane, envelope, limit = lane === 4 ? 1.65 : 0.9) {
   if (!need || !envelope || Math.abs(scale) < 1e-6) return c;
   const rule = c.rule.slice(), grad = [];
   let norm = 0;
@@ -38,7 +38,7 @@ function project(c, scale, need, lane, envelope) {
     grad.push(g);
   }
   const gain = Math.sign(scale * need) * envelope * Math.min(
-    (lane === 4 ? 1.65 : 0.9) / Math.sqrt(norm + 1e-6),
+    limit / Math.sqrt(norm + 1e-6),
     Math.abs(need) / (Math.abs(scale) * norm + 0.0001));
   for (let i = 0; i < 10; i++) rule[8 * i + lane] += gain * grad[i];
   return { ...c, rule };

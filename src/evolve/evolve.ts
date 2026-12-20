@@ -44,6 +44,7 @@ import { type Project, makeProject } from '../project/project.ts';
 import { blendCenter } from '../project/ruleBlend.ts';
 import { planTour22, type Tour22Path } from './tour22.js';
 import { planPath23 } from './path23.js';
+import { planPath24 } from './path24.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -228,7 +229,8 @@ export type SpeedMode = 'static' | 'fluid';
 /**
  * How the creature moves.
  *
- *   path     Rank routes between two favorites with the Path 23 motion model.
+ *   path     Use Path 24 to ease group stops, starts and changes of direction.
+ *   path23   Rank routes with the Path 23 motion model.
  *   tour22   Use the unchanged Tour 22 route for comparison.
  *   classic  The original Path blend with a wander bump and quick family hops.
  *   leash  The older design: each gene is a spring chasing a target point on
@@ -242,7 +244,7 @@ export type SpeedMode = 'static' | 'fluid';
  *          underneath, where the mutation hides the change, and breathe back
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
-export type MotionMode = 'path' | 'tour22' | 'classic' | 'leash' | 'breathe';
+export type MotionMode = 'path' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
 
 export interface EvolveSettings {
   /** See `MotionMode`. */
@@ -974,7 +976,7 @@ export class Evolver {
     {
       const c = origin.configs[0]!;
       this.legacyTwists =
-        (this.settings.motion === 'path' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
+        (this.settings.motion === 'path' || this.settings.motion === 'path23' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
         c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
       this.hashHold = this.legacyTwists ? HASH_LANES.map(([gi, k]) => geneOf(origin, gi)[k]!) : null;
     }
@@ -1267,9 +1269,10 @@ export class Evolver {
     const here = origin?.project ?? this.current()!;
     const mode = this.settings.motion;
     let path: Tour22Path | null = null;
-    if (mode === 'path' || mode === 'tour22') {
+    if (mode === 'path' || mode === 'path23' || mode === 'tour22') {
       try {
-        path = mode === 'path' ? planPath23(here, to.project, this.incomingSpeeds) : planTour22(here, to.project);
+        const plan = mode === 'path' ? planPath24 : mode === 'path23' ? planPath23 : planTour22;
+        path = plan(here, to.project, this.incomingSpeeds);
       } catch (error) {
         // A bad imported controller must not stop the animation loop.
         console.warn('Neural route unavailable for this leg, using Classic', error);
@@ -1449,7 +1452,7 @@ export class Evolver {
       this.base = this.current()!;
       this.leg = null;
     }
-    if (s.motion === 'path' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
+    if (s.motion === 'path' || s.motion === 'path23' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it
@@ -1606,7 +1609,7 @@ export class Evolver {
   /** The drift's internal position, for the telemetry log. */
   debug() {
     return {
-      planner: this.leg?.path ? this.leg.mode === 'tour22' ? 'tour22' : 'path23' : this.leg ? 'classic' : null,
+      planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path24' : this.leg.mode) : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,

@@ -275,7 +275,7 @@ export interface OrchestratorOptions {
    */
   readonly autoEvolve?: boolean;
   /** Compare one release for this visit without changing the saved pool. */
-  readonly pathVersion?: 'path' | 'tour22' | 'classic';
+  readonly pathVersion?: 'path' | 'path23' | 'tour22' | 'classic';
   /**
    * What to CALL the open project, whatever it was loaded from.
    *

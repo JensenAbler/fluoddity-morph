@@ -43,19 +43,20 @@ test('Path 23 preserves both saves and the neutral hue across every fractional i
   assert.equal(JSON.stringify([source, dest]), before);
 });
 
-test('the studio defaults to Path 23, can replay 22 and preserves the visible state on switching', () => {
+test('the studio preserves the visible state when switching between Path 23, Tour 22 and Classic', () => {
   const ev = new Evolver(() => 0.37);
   ev.setPool([{ name: 'target', project: dest, likes: 1 }]);
+  ev.settings.motion = 'path23';
   ev.setIncomingSpeeds([0.05, 0.3, 0.8]);
   assert.ok(ev.start(source));
   const current = ev.step(7)!;
   assert.equal(ev.debug().planner, 'path23');
   assert.ok(ev.usingNeuralPath);
-  for (const motion of ['tour22', 'classic', 'path'] as const) {
+  for (const motion of ['tour22', 'classic', 'path23'] as const) {
     ev.settings.motion = motion;
     const p = ev.step(0)!;
     assert.deepEqual(p.configs[0]!.rule, current.configs[0]!.rule);
-    assert.equal(ev.debug().planner, motion === 'path' ? 'path23' : motion);
+    assert.equal(ev.debug().planner, motion);
   }
   const end = ev.step(ev.settings.strideSeconds)!;
   assert.deepEqual(end.configs[0]!.rule, dest.configs[0]!.rule);
