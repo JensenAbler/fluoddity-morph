@@ -3,7 +3,8 @@
 export const HZ = 60;
 export const STRIDE = 14;
 export class ReviewClock {
-  constructor() { this.reset(); }
+  // Center the opt-in tour between the 60 and 120 Hz rounding boundaries.
+  constructor(phase=0) { this.phase=phase; this.reset(); }
   reset() {
     this.last = null;
     this.credit = 0;
@@ -13,7 +14,7 @@ export class ReviewClock {
   take(now, untilSample=Infinity, rate=1) {
     const delta = this.last === null ? 0 : Math.max(0, now - this.last);
     // No playback debt after leaving the tab or a long interruption.
-    if (this.last === null || delta >= 200 || this.rate !== rate) this.credit = rate;
+    if (this.last === null || delta >= 200 || this.rate !== rate) this.credit = rate + this.phase;
     else this.credit = Math.min(8 * rate, this.credit + delta * HZ * rate / 1000);
     this.rate = rate;
     this.last = now;

@@ -1,5 +1,6 @@
 // The only inputs are two saved creatures. No runtime motion measurements,
 // rescue action or particle access. The entire path exists before block one.
+import turns from './turnWeights.js';
 import weights from './trajectoryWeights.js';
 import {atStep,START,BLOCKS} from './undertowSession.js';
 import {applyContinuity} from './continuity.js';
@@ -9,7 +10,7 @@ function features(c) {
   return [...c.rule,c.sensor.gain,c.sensor.angle,c.sensor.distance,
     c.force.global_mult,c.force.drag,c.force.strafe,c.force.axial,c.misc.lateral];
 }
-export function plan(parents,line,name){
+export function plan(parents,line,name,adjust=false){
   const raw=[line,name].flatMap(k=>features(parents[k].configs[0]));
   const x=raw.map((v,i)=>(v-weights.mean[i])/weights.sd[i]);
   const hidden=weights.input.map(row=>Math.tanh(dot(row,x)));
@@ -18,6 +19,15 @@ export function plan(parents,line,name){
   const logits=output.slice(0,10);
   const [code,via,peak]=weights.routes[logits.indexOf(Math.max(...logits))];
   const knots=output.slice(10);
+  if(adjust){
+    // A low-rank update to the same planner, fit jointly on the tour.
+    // Its only inputs are the original 28 hidden activations.
+    const scale=turns.projection.map(row=>dot(row,hidden));
+    for(let j=0;j<scale.length;j++){
+      if(Math.abs(scale[j])<1e-7)continue;
+      for(let k=0;k<knots.length;k++)knots[k]+=scale[j]*turns.delta[j][k];
+    }
+  }
   const docs=Array.from({length:BLOCKS},(_,i)=>{
     const block=i+1;
     if(block===BLOCKS)return parents[name];

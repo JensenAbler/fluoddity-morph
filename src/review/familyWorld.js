@@ -44,7 +44,7 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
     if(!navigator.gpu)throw Error('WebGPU is unavailable. Open this page in Safari or Chrome with WebGPU enabled.');
     let d, context, fault;
     const resources=[];
-    const clock=new ReviewClock();
+    const clock=new ReviewClock(options.between ? .25 : 0);
     const resetClock=()=>clock.reset();
     document.addEventListener('visibilitychange',resetClock);
     try {
@@ -124,7 +124,13 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
       cam[13]=-1;
       const camera=upload(cam),camBind=bind(brush,0,camera,p);
       const banks=new Map();
-      let cu,tu,bank,activeDoc;
+      let cu,tu,bank,activeDoc,fromDoc;
+      // Each encoded substep needs its own config. A writeBuffer call
+      // inside a command encoder is queued BEFORE the entire submission.
+      const smooth=options.between ? slots.map(({ub})=>{
+        const cfg=keep(d.createBuffer({size:108*4,usage:usage.STORAGE|usage.COPY_DST}));
+        return {cfg,group:bind(comp,0,p,cfg,ub,free,splat)};
+      }) : null;
       function startVisit(doc) {
         const w=doc.world;
         if(doc.version!==9 || doc.configs?.length!==1 ||
@@ -196,13 +202,16 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
           clock.reset();
         }
         const rate=speed.rate;
+        const last=clock.last;
         const budget=clock.take(now,Infinity,rate);
         if(!budget)continue;
+        options.onDraw?.(now,budget,last);
         for(const part of splitSteps(budget,remaining)) {
           const {steps,first,present}=part;
           if(first) {
             change=advance();
             if(!change?.doc){activeDoc=null;break;}
+            fromDoc=activeDoc;
             if(change.reset || change.doc!==activeDoc){
               // During a study path, update the current single-cohort config
               // without rerunning step zero. Positions, velocities, field
@@ -213,7 +222,7 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
                       doc.configs[0].sensor.mutation_scale!==0)))
                 throw Error('Incompatible live morph.');
               startVisit(change.doc);
-              if(!carry) end=-1;
+              if(!carry){end=-1;fromDoc=null;}
             }
           }
           // Step zero initializes the field. Subsequent draws continue the
@@ -235,10 +244,26 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
           }
           for(let k=start;k<=end;k++){
             const {ub,vb,tg}=slots[k-start];
+            let group=bank.groups[k-start];
+            if(smooth && change.continuous && fromDoc && activeDoc!==fromDoc){
+              const index=STRIDE-remaining-(end-k);
+              const doc=options.between(fromDoc,activeDoc,index);
+              const cfg=doc.configs[0], slot=smooth[k-start];
+              d.queue.writeBuffer(slot.cfg,0,pack(cfg));
+              group=slot.group;
+              u[0]=v[0]=doc.world.trail_persistence;
+              u[1]=v[1]=doc.world.trail_diffusion;
+              if(present && k===end){
+                // Only the single active cohort is drawn.
+                cam[18]=cfg.misc2.color_sensitivity;
+                cam[19]=cfg.misc3.color_offset;
+                d.queue.writeBuffer(camera,0,cam);
+              }
+            }
             iu[16]=iv[8]=k;
             d.queue.writeBuffer(ub,0,u);d.queue.writeBuffer(vb,0,v);
             const step=enc.beginComputePass();
-            step.setPipeline(comp);step.setBindGroup(0,bank.groups[k-start]);step.setBindGroup(1,cu[k%2]);
+            step.setPipeline(comp);step.setBindGroup(0,group);step.setBindGroup(1,cu[k%2]);
             step.dispatchWorkgroups(Math.ceil(N/256));step.end();
             draw(field[1-k%2],trail,[tg,tu[k%2]]);
           }

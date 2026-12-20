@@ -1,3 +1,4 @@
+import {between,TurnLog} from './substeps.js';
 import data from './undertow.json';
 import {MODEL,plan,next} from './trajectory.js';
 import {mountSpeed} from './speed.js';
@@ -7,13 +8,19 @@ import {VERSION,Pilot,A,B,LENGTH} from './loopPolicy.js';
 import {STUDY as original,attribute,mailbox} from './loopEvents.js';
 
 const $=id=>document.getElementById(id);
-export function play({tour=null,extra={},study=original,learned=false,onFirstFrame,onFailure}={}){
+export function play({tour=null,extra={},study=original,learned=false,fine=false,adjust=false,onFirstFrame,onFailure}={}){
   const sid=crypto.randomUUID().replaceAll('-','');
   const sessionStart=performance.now();
   const speed=mountSpeed(document.querySelector('.stage'));
   const pilot=new Pilot({...data.ancestors,...Object.fromEntries(data.children.map(c=>[c.name,c.doc])),...extra},tour);
-  if(learned){pilot.planner=plan;pilot.next=next;}
-  const version=learned?MODEL:VERSION;
+  if(learned){pilot.planner=(docs,a,b)=>plan(docs,a,b,adjust);pilot.next=next;}
+  const version=adjust?'turns-21.1':fine?'smooth-21.1':learned?MODEL:VERSION;
+  const turns=fine?new TurnLog():null;
+  let lastDraw=null;
+  const onDraw=(now,budget,last)=>{
+    turns.frame(last===null||lastDraw===null?null:now-lastDraw,budget);
+    lastDraw=now;
+  };
   const opening=tour?.pair.a??A;
   const countPairs=tour?.pairs.length;
   const geometry=new ShapeHistory();
@@ -45,7 +52,7 @@ export function play({tour=null,extra={},study=original,learned=false,onFirstFra
   const counts={problem:0,highlight:0};
   const num=x=>String(x).padStart(2,'0');
   const digest=pick=>({leg:pick.leg,route:pick.route,from:pick.line,to:pick.name,
-    ...(tour?{pair:pick.pair,held:pick.held,start:tour.start}:{}),via:pick.via??null,peak:pick.peak,...(learned?{plan:MODEL}:{score:pick.merit})});
+    ...(tour?{pair:pick.pair,held:pick.held,start:tour.start}:{}),via:pick.via??null,peak:pick.peak,...(learned?{plan:version}:{score:pick.merit})});
   let latest=null,previous=null,actions=[],step=0,finished=0,selected=null,draft=null,hide,failed=false;
   function post(type,fields){
     const e={study,version,type,sid,eventId:crypto.randomUUID(),time:new Date().toISOString(),
@@ -54,10 +61,11 @@ export function play({tour=null,extra={},study=original,learned=false,onFirstFra
     return e;
   }
   function compact(){
-    return {...digest(latest),block:latest.block,
+    return {...digest(latest),block:latest.block,...(fine?{turns14:turns.rows.slice()}:{}),
       trace14:pilot.leg!==latest.leg && latest.leg ? summaries.at(-1).trace14 : pilot.trace.snapshot(),decisions:actions.slice(),shapeHistory:geometry.snapshot()};
   }
   function observe(pos,change){
+    turns?.observe(pos,change.block);
     step=change.step;
     latest=change;
     if(change.block===1){
@@ -199,7 +207,7 @@ export function play({tour=null,extra={},study=original,learned=false,onFirstFra
     if(tour)Object.assign(change,{pair:tour.pair.id,reverse:tour.reverse,held:tour.hold});
     return {...change,continuous:true,epoch:1};
   }
-  runFamilyWorld($('world'),advance,observe,speed,()=>1,{onFirstFrame}).catch(e=>{
+  runFamilyWorld($('world'),advance,observe,speed,()=>1,{onFirstFrame,...(fine?{between,onDraw}:{})}).catch(e=>{
     failed=true;
     $('problem').disabled=$('star').disabled=true;
     if(onFailure){onFailure(e);return;}
