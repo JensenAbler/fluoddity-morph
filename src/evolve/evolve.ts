@@ -42,6 +42,7 @@ import type { SimulationConfig, WorldSettings } from '../particleSystem/config.t
 import { BC } from '../particleSystem/config.ts';
 import { type Project, makeProject } from '../project/project.ts';
 import { blendCenter } from '../project/ruleBlend.ts';
+import { planTour22, type Tour22Path } from './tour22.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -226,11 +227,9 @@ export type SpeedMode = 'static' | 'fluid';
 /**
  * How the creature moves.
  *
- *   path   THE CREATURE WALKS THE PATH THE TARGET DRAWS. Like a finger drawing
- *          a line: every part of the creature travels together, straight from
- *          where it is to the next favorite, ARRIVES there exactly, and sets off
- *          for the next one in the same moment -- no waiting, no stopping. One
- *          leg takes `strideSeconds`.
+ *   path     Tour 22 plans a continuous route to the next favorite, including
+ *            the hue curve. The studio still chooses the pair and the stride.
+ *   classic  The original Path blend with a wander bump and quick family hops.
  *   leash  The older design: each gene is a spring chasing a target point on
  *          its own clock. Momentum, but the target leaves each favorite before
  *          the slow genes catch up, so favorites are passed near, never reached.
@@ -242,7 +241,7 @@ export type SpeedMode = 'static' | 'fluid';
  *          underneath, where the mutation hides the change, and breathe back
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
-export type MotionMode = 'path' | 'leash' | 'breathe';
+export type MotionMode = 'path' | 'classic' | 'leash' | 'breathe';
 
 export interface EvolveSettings {
   /** See `MotionMode`. */
@@ -283,6 +282,8 @@ export interface EvolveSettings {
    * the steep part), easing out of one favorite and into the next.
    */
   linger: number;
+  /** Extra easing on top of the learned timing. Zero plays the original curve. */
+  tourLinger: number;
   /** Breathe mode: seconds for one ordinary breath out and back in. */
   breathSeconds: number;
   /** Breathe mode: how far an ordinary breath takes the mutation scale. */
@@ -335,6 +336,7 @@ export const DEFAULT_SETTINGS: EvolveSettings = {
   colorSeconds: 240,
   familyHop: 0.15,
   linger: 0.4,
+  tourLinger: 0,
   breathSeconds: 40,
   breathPeak: 0.5,
   bigPeak: 4,
@@ -617,16 +619,18 @@ export class Evolver {
   private direction = 1;
   /**
    * Path mode's current leg: from where the creature WAS when the leg began
-   * (per gene) to the favorite `to`, `u` of the way along. `origin` is the
-   * favorite it just arrived at, when the leg began at one.
+   * (per gene) to the favorite `to`, `u` of the way along.
    */
   private leg: {
     from: number[][];
+    mode: MotionMode;
+    path: Tour22Path | null;
+    frame: Project | null;
+    fromBoundary: number;
     fromDiscrete: Discrete;
     /** How much cohort colour was showing when the leg began (see `cohortColor`). */
     fromCohortColor: number;
     to: Attractor;
-    origin: Attractor | null;
     u: number;
   } | null = null;
   /** The cohort count, layout and cohort switches in force right now. */
@@ -962,7 +966,9 @@ export class Evolver {
     }
     {
       const c = origin.configs[0]!;
-      this.legacyTwists = this.settings.motion === 'path' && c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
+      this.legacyTwists =
+        (this.settings.motion === 'path' || this.settings.motion === 'classic') &&
+        c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
       this.hashHold = this.legacyTwists ? HASH_LANES.map(([gi, k]) => geneOf(origin, gi)[k]!) : null;
     }
     this.genes = Array.from({ length: GENE_COUNT }, (_, i) => {
@@ -1251,37 +1257,47 @@ export class Evolver {
    * now -- so a new leg, however it begins, never makes anything jump.
    */
   private startLeg(to: Attractor, origin: Attractor | null): void {
-    const spread = this.ruleSpread();
+    const here = origin?.project ?? this.current()!;
+    const mode = this.settings.motion;
+    let path: Tour22Path | null = null;
+    if (mode === 'path') {
+      try {
+        path = planTour22(here, to.project);
+      } catch (error) {
+        // A bad imported controller must not stop the animation loop.
+        console.warn('Tour 22 unavailable for this leg, using Classic', error);
+      }
+    }
     // Once steady twists are in force, held hash floats are just where they
     // are; a new leg starts from there like everything else.
     if (!this.legacyTwists) this.hashHold = null;
     this.leg = {
+      mode, path, frame: null,
+      fromBoundary: here.world.boundaryConditions,
       from: this.genes.map((g) => [...g.x]),
       fromDiscrete: this.discrete,
       fromCohortColor: this.cohortColor,
       to,
-      origin,
       u: 0,
     };
     this.genes.forEach((g, i) => {
       g.own = null;
-      g.offsetGoal = this.offsetFor(i, spread);
+      g.offsetGoal = path ? g.x.map(() => 0) : this.offsetFor(i, this.lastSpread);
       g.offset = [...g.offsetGoal];
     });
     // For the telemetry log and the panel, which read the line as a pair.
     this.pair = { a: origin ?? to, b: to };
-    const here = origin?.project ?? this.current();
-    this.hopping = here !== null && familyOf(here) !== familyOf(to.project);
+    this.hopping = familyOf(here) !== familyOf(to.project);
     this.direction = 1;
     this.w = 0;
   }
 
-  /**
-   * Path mode's frame. Every gene sits ON the drawn path: a straight line from
-   * the leg's start to its favorite, plus a wander bump that is zero at both
-   * ends (so each favorite is reached exactly). On arrival the next leg starts
-   * that same frame, toward the next favorite.
-   */
+  /** The studio's automatic detours must not steer a second time. */
+  get usingTour22(): boolean {
+    return this.running && this.settings.motion === 'path' && this.leg?.path != null;
+  }
+
+  /** Travel one leg. Carry any remaining frame time into the next one. */
   private stepPath(dt: number): Project | null {
     const s = this.settings;
     if (this.leg === null) {
@@ -1306,6 +1322,8 @@ export class Evolver {
       this.genes.forEach((g, i) => {
         g.x = geneOf(arrived.project, i);
       });
+      this.discrete = discreteOf(arrived.project);
+      this.cohortColor = this.discrete.colorByCohort ? 1 : 0;
       this.nextFocus();
       this.startLeg(this.focus ?? arrived, arrived);
       leg = this.leg!;
@@ -1318,17 +1336,25 @@ export class Evolver {
     // HALVED Dec 13 2026 at Jensen's ask ("happening too often"): the reset
     // window was the middle 80% of every leg (0.1..0.9) and is now the middle
     // 40%, still centred on the leg's midpoint where the behaviour turns over.
-    this.boundary =
-      Math.abs(leg.u - 0.5) < PATH_RESET_SPAN / 2
-        ? BC.RESET
-        : leg.u < 0.5
-          ? (leg.origin?.project ?? this.base!).world.boundaryConditions
-          : leg.to.project.world.boundaryConditions;
+    // Tour 22 keeps a wrapping world continuous throughout the crossing.
+    const destBoundary = leg.to.project.world.boundaryConditions;
+    const wrap = leg.path && leg.fromBoundary === BC.WRAP && destBoundary === BC.WRAP;
+    this.boundary = !wrap && Math.abs(leg.u - 0.5) < PATH_RESET_SPAN / 2
+      ? BC.RESET : leg.u < 0.5 ? leg.fromBoundary : destBoundary;
 
-    const e = lingerEase(leg.u, s.linger);
+    const e = lingerEase(leg.u, leg.path ? s.tourLinger : s.linger);
+    const frame = leg.path?.at(e) ?? null;
+    leg.frame = frame;
     const bump = Math.sin(Math.PI * e);
     this.discrete = e < 0.5 ? leg.fromDiscrete : discreteOf(leg.to.project);
     this.genes.forEach((g, i) => {
+      // The net already planned the rule, physics, trails and hue together.
+      // Retain the studio's separate mutation envelope for multi-cohort saves.
+      if (frame && i !== MUTATION_GENE) {
+        g.x = geneOf(frame, i);
+        g.v = g.x.map((x, k) => dt > 0 ? (x - (prev[i]![k] ?? x)) / dt : 0);
+        return;
+      }
       const from = leg.from[i]!;
       const to = geneOf(leg.to.project, i);
       // A HOP BETWEEN PHYSICS FAMILIES: physics jumps across around the middle
@@ -1411,7 +1437,12 @@ export class Evolver {
       });
     }
 
-    if (s.motion === 'path') return this.stepPath(dt);
+    if (this.leg && this.leg.mode !== s.motion) {
+      // Re-enter from the visible frame, never resume a stale route.
+      this.base = this.current()!;
+      this.leg = null;
+    }
+    if (s.motion === 'path' || s.motion === 'classic') return this.stepPath(dt);
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it
@@ -1498,7 +1529,9 @@ export class Evolver {
     if (this.base === null) return null;
     const baseConfig = this.base.configs[0]!;
     const rule = baseConfig.rule.slice();
-    const config: Record<string, unknown> = { ...baseConfig };
+    // Jitter, gravity, trail weight and hazard rate are outside the gene
+    // chart but still part of the planner's interpolated controller.
+    const config: Record<string, unknown> = { ...(this.leg?.frame?.configs[0] ?? baseConfig) };
     const world: Record<string, unknown> = { ...this.base.world };
     if (this.settings.motion !== 'leash') world['boundaryConditions'] = this.boundary;
     this.genes.forEach((g, i) => {
@@ -1564,8 +1597,10 @@ export class Evolver {
   }
 
   /** The drift's internal position, for the telemetry log. */
-  debug(): { a: string; b: string; w: number; dir: number; focus: string; hop: boolean; fam: string } {
+  debug() {
     return {
+      planner: this.usingTour22 ? 'tour22' : this.leg ? 'classic' : null,
+      route: this.leg?.path?.code ?? null,
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,
       a: this.pair?.a.name ?? '',

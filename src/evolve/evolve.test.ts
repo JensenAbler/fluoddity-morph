@@ -431,9 +431,9 @@ test('a hop crosses families quickly, without lingering in between', () => {
   assert.ok(maxRun * 0.1 < 3, `lingered ${(maxRun * 0.1).toFixed(1)}s in the switched-off zone`);
 });
 
-test('path mode: walks straight to each favorite, arrives, and moves on without a jump', () => {
+test('classic path: walks straight to each favorite, arrives, and moves on without a jump', () => {
   const ev = new Evolver(seeded(77));
-  ev.settings.motion = 'path';
+  ev.settings.motion = 'classic';
   ev.settings.ruleWander = 0;
   ev.settings.settingWander = 0;
   ev.settings.strideSeconds = 10;
@@ -557,9 +557,9 @@ test('starting from a multi-cohort state keeps its own twists, then melts into s
   for (const i of hashed) assert.ok(Math.abs(c.rule[i]! - 1) < 0.05, `released to b: ${c.rule[i]}`);
 });
 
-test('path mode hops between physics regimes and reaches out-of-range physics as it is', () => {
+test('classic path hops between physics regimes and reaches out-of-range physics as it is', () => {
   const ev = new Evolver(seeded(97));
-  ev.settings.motion = 'path';
+  ev.settings.motion = 'classic';
   ev.settings.ruleWander = 0;
   ev.settings.settingWander = 0;
   ev.settings.linger = 0;

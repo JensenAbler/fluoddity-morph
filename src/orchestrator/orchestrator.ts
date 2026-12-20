@@ -269,11 +269,13 @@ export interface OrchestratorOptions {
   /** Preset to open with. Defaults to the desktop's own default. */
   readonly presetName?: string;
   /**
-   * Start Evolve (in its default Breathe mode) as soon as the attractor pool is
+   * Start Evolve in Path mode as soon as the attractor pool is
    * ready. On for the page (`?noevolve` turns it off); off for anything else
    * that builds an orchestrator.
    */
   readonly autoEvolve?: boolean;
+  /** Open the original blend for a one-visit comparison on mobile. */
+  readonly classicPath?: boolean;
   /**
    * What to CALL the open project, whatever it was loaded from.
    *
@@ -875,6 +877,7 @@ export class Orchestrator implements CommandBus {
       mobile: opts.mobile ?? false,
       webcam: opts.webcam ?? null,
     });
+    if (opts.classicPath) orchestrator.evolver.settings.motion = 'classic';
     // The attractor pool loads in the background: from localStorage if this
     // browser has one, otherwise seeded from the save library, baked on the GPU. The
     // Evolve panel says "preparing" until it lands; nothing else waits on it.
@@ -1025,9 +1028,12 @@ export class Orchestrator implements CommandBus {
     if (!this.paused) {
       const dt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
       const c0 = this.project.configs[0];
+      // Tour 22 has already shaped the rule and neutral hue for the whole
+      // crossing. Leave the other modes' live corrections independent.
+      const assist = (this.evolver.running && !this.evolver.usingTour22) || this.morph.playing;
       this.hueAnchor.step(
         dt,
-        this.evolver.running || this.morph.playing,
+        assist,
         c0?.colorSensitivity ?? 1,
         c0?.colorOffset ?? 0,
       );
@@ -1035,19 +1041,19 @@ export class Orchestrator implements CommandBus {
       const temp = this.temperatureProbe?.value;
       this.heat.step(
         dt,
-        (this.evolver.running || this.morph.playing) && this.heatEnabled,
+        assist && this.heatEnabled,
         dyingScore(temp?.pictureChange, temp?.stuck),
       );
       // REVERSAL GUARD (reversalGuard.ts): predict a population-wide brake a
       // few seconds ahead and bend the rule's route around it.
       this.guard.update(
         dt,
-        this.evolver.running || this.morph.playing,
+        assist,
         this.project.configs[0]?.rule,
         temp?.meanSignal,
         temp?.particleSpread,
       );
-      const guardSize = this.guard.size;
+      const guardSize = this.evolver.usingTour22 ? 0 : this.guard.size;
       if (
         Math.abs(this.heat.level - this.appliedHeat) > 0.005 ||
         (this.heat.level === 0 && this.appliedHeat !== 0) ||
@@ -1501,7 +1507,7 @@ export class Orchestrator implements CommandBus {
    */
   private appearanceFor(config: SimulationConfig): readonly SwatchAppearance[] {
     // The hue anchor turns the wheel for display only (see `hueAnchor`).
-    const colorOffset = config.colorOffset + this.hueAnchor.offset;
+    const colorOffset = config.colorOffset + (this.evolver.usingTour22 ? 0 : this.hueAnchor.offset);
     if (
       this.appearanceTable === null ||
       this.appearanceSensitivity !== config.colorSensitivity ||
@@ -2607,6 +2613,12 @@ export class Orchestrator implements CommandBus {
    */
   /** Upload `project` to the physics with the current heat applied (heat.ts). */
   private applyPhysics(project: Project): void {
+    if (this.evolver.usingTour22) {
+      // Also bypass any residual offsets easing out from a previous mode.
+      this.system.applyProject(project.configs, project.world);
+      this.appliedGuard = this.appliedHeat = 0;
+      return;
+    }
     const h = this.heat.level;
     const off = this.guard.offset;
     this.system.applyProject(

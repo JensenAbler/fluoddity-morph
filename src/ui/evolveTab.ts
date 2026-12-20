@@ -63,9 +63,9 @@ const LEASH_SLIDERS: readonly SliderSpec[] = [
   { key: 'settingWander', label: 'setting wander', min: 0, max: 0.3, step: 0.005, title: 'How far sensor/force/color/trail settings may stray, as a fraction of slider range' },
   { key: 'exploration', label: 'exploration', min: 0, max: 1, step: 0.05, title: '0: only ever your favorites. Middle: anywhere between two favorites. High: past them, into what you have not seen' },
   { key: 'focusSeconds', label: 'focus', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds the drift stays centred on one favorite before turning toward another' },
-  { key: 'familyHop', label: 'family hops', min: 0, max: 1, step: 0.05, title: 'Chance that a change of focus jumps to a different physics family. Hops are quick and deliberate; between hops the drift stays within one family' },
+  { key: 'familyHop', label: 'family hops', min: 0, max: 1, step: 0.05, title: 'Chance of choosing the next favorite from a different physics family' },
   { key: 'strideSeconds', label: 'stride', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds for the drift to travel from one favorite to the other. Longer = more committed, slower journeys' },
-  { key: 'linger', label: 'linger', min: 0, max: 1, step: 0.05, title: 'Path mode: 0 = constant speed between favorites. Higher = more time AT each favorite and a quicker crossing between them' },
+  { key: 'linger', label: 'linger', min: 0, max: 1, step: 0.05, title: 'Extra time near favorites. Zero uses the original timing of the selected path' },
 ];
 
 function fmt(v: number, step: number, unit = ''): string {
@@ -125,9 +125,10 @@ export class EvolveTab {
     this.motionSelect = document.createElement('select');
     this.motionSelect.style.cssText = BUTTON;
     this.motionSelect.title =
-      'Path: the whole creature walks to each favorite, arrives, and moves straight on. Leash: each part chases on its own spring and favorites are only passed near.';
+      'Tour 22 plans the motion and color between favorites. Classic uses the original blend and wander controls.';
     for (const [v, l] of [
-      ['path', 'Path — walk through favorites'],
+      ['path', 'Path — Tour 22'],
+      ['classic', 'Path — Classic'],
       ['leash', 'Leash — springs chase'],
       ['breathe', 'Breathe — mutate a favorite'],
     ] as const) {
@@ -140,8 +141,7 @@ export class EvolveTab {
       send({
         kind: 'evolveSettings',
         settings: {
-          motion:
-            this.motionSelect.value === 'leash' ? 'leash' : this.motionSelect.value === 'breathe' ? 'breathe' : 'path',
+          motion: this.motionSelect.value as EvolveSettings['motion'],
         },
       }),
     );
@@ -354,7 +354,8 @@ export class EvolveTab {
     input.addEventListener('input', () => {
       const v = Number(input.value);
       value.textContent = fmt(v, spec.step, spec.unit);
-      this.send({ kind: 'evolveSettings', settings: { [spec.key]: v } as Partial<EvolveSettings> });
+      const key = spec.key === 'linger' && this.motionSelect.value === 'path' ? 'tourLinger' : spec.key;
+      this.send({ kind: 'evolveSettings', settings: { [key]: v } as Partial<EvolveSettings> });
     });
     row.append(name, input, value);
     this.sliders.set(spec.key, { input, value, spec });
@@ -460,9 +461,14 @@ export class EvolveTab {
     if (document.activeElement !== this.motionSelect) this.motionSelect.value = ev.settings.motion;
     for (const { input, value, spec } of this.sliders.values()) {
       if (document.activeElement === input) continue;
-      const v = ev.settings[spec.key] as number;
+      const key = spec.key === 'linger' && ev.settings.motion === 'path' ? 'tourLinger' : spec.key;
+      const v = ev.settings[key] as number;
       input.value = String(v);
       value.textContent = fmt(v, spec.step, spec.unit);
+    }
+    for (const key of ['ruleWander', 'settingWander'] as const) {
+      const slider = this.sliders.get(key);
+      if (slider) slider.input.disabled = ev.settings.motion === 'path';
     }
     const fluid = this.sliders.get('fluidSeconds');
     if (fluid !== undefined) fluid.input.disabled = ev.settings.mode === 'static';
