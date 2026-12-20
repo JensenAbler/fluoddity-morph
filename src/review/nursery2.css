@@ -1,0 +1,6 @@
+:root{--accent:#ffc9a8}
+#segments .done{background:#8a5a3c}
+#segments .active{background:#ffd9bf;box-shadow:0 0 8px #ff9a5c}
+#breeder{font-size:12px;letter-spacing:.02em;padding:2px 8px;border-radius:9px;border:1px solid var(--line);margin-left:6px;white-space:nowrap}
+#breeder.Claude{color:#ffb38a;border-color:#6a3d27}
+#lineup a.Claude span::before{content:'Claude · '}

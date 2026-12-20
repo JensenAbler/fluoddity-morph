@@ -57,6 +57,7 @@ export default defineConfig({
         beyond: path.join(here, 'beyond.html'),
         afterglow: path.join(here, 'afterglow.html'),
         nursery: path.join(here, 'nursery.html'),
+        nursery2: path.join(here, 'nursery2.html'),
         undertow: path.join(here, 'undertow.html'),
         boomerang: path.join(here, 'boomerang.html'),
       },
