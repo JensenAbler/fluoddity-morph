@@ -1,12 +1,22 @@
-import queue from './beyond.json';
+import original from './beyond.json';
+import { ShapeHistory } from './shapeHistory.js';
 import { encodeShareLink } from '../config/shareLink.ts';
 import { completed, studioUrl } from './core.js';
 import { HZ } from './clock.js';
 import { mountSpeed } from './speed.js';
 import { runFamilyWorld } from './familyWorld.js';
-import { KEY, SIZE, STUDY, checkQueue, label, position, roundOf, sample } from './familySession.js';
+import { KEY as ORIGINAL_KEY, SIZE, STUDY as ORIGINAL_STUDY, AFTERGLOW, checkQueue, label, position, roundOf, sample } from './familySession.js';
 
-checkQueue(queue);
+const followup=document.body.dataset.study===String(AFTERGLOW);
+const STUDY=followup?AFTERGLOW:ORIGINAL_STUDY;
+const KEY=followup?'fluoddity.review.'+STUDY:ORIGINAL_KEY;
+const title=followup?'Afterglow':'Beyond Indigo';
+const data=followup?(await import('./afterglow.json')).default:null;
+const queue=followup?data.children:original;
+const ancestors=new Map(original.map(x=>[x.name,x.doc]));
+if(followup) for(const [name,doc] of Object.entries(data.cells)) ancestors.set(name,doc);
+checkQueue(queue,STUDY);
+const shapeLog=followup?new ShapeHistory():null;
 const $=id=>document.getElementById(id);
 const speed=mountSpeed(document.querySelector('.stage'));
 const uuid=()=>crypto.randomUUID();
@@ -23,7 +33,7 @@ try {
     if(saved.study!==STUDY || saved.cohort!==cohort || !Array.isArray(saved.events) ||
        !Number.isInteger(saved.sent) || saved.sent<0 || saved.sent>saved.events.length)
       throw Error('Incompatible review data');
-    saved.index=position(saved.events,queue);
+    saved.index=position(saved.events,queue,STUDY);
     state=saved;
   }
 } catch { local=false; }
@@ -71,14 +81,24 @@ const current=()=>queue[state.index];
 const shown=()=>current()||queue.at(-1);
 const fragment=new Map(queue.map(item=>[item.id,encodeShareLink(item.doc)]));
 const childUrl=(item,square=false)=>studioUrl(item.name,fragment.get(item.id),square);
+const ancestorUrl=(name,square=false)=>studioUrl(name,encodeShareLink(ancestors.get(name)),square);
+if(followup) $('jelly').href=ancestorUrl('Moon Jelly');
 function compare(item) {
   const rows=$('comparisons');
   rows.replaceChildren();
-  for(const child of [true,false]) {
-    const name=child?item.name:label(item.line);
+  const cell=followup && Object.hasOwn(data.cells,item.line);
+  if(followup) $('cell').hidden=!cell;
+  const links=[
+    ['Review creature',item.name,sq=>childUrl(item,sq)],
+    [cell?'Isolated rule':'Parent',label(item.line),sq=>followup?
+      ancestorUrl(item.line,sq):'./?preset='+encodeURIComponent(item.line)+
+        '&noevolve&nocamera&worldSize=0.5&canvasAspect='+(sq?'1':'0.5')]
+  ];
+  if(cell) links.push(['Full grid','Chime Garden',sq=>ancestorUrl('Chime Garden',sq)]);
+  for(const [kind,name,url] of links) {
     const entry=document.createElement('div'), caption=document.createElement('div');
     const role=document.createElement('small');
-    role.textContent=child?'Review creature':'Parent';
+    role.textContent=kind;
     caption.append(role,document.createTextNode(name));
     entry.append(caption);
     for(const square of [false,true]) {
@@ -86,8 +106,7 @@ function compare(item) {
       const shape=square?'Square':'Portrait';
       a.textContent=shape+' ↗';
       a.setAttribute('aria-label','Open '+name+' in a '+shape.toLowerCase()+' world');
-      a.href=child?childUrl(item,square):'./?preset='+encodeURIComponent(item.line)+
-        '&noevolve&nocamera&worldSize=0.5&canvasAspect='+(square?'1':'0.5');
+      a.href=url(square);
       a.target='_blank';
       a.rel='noopener';
       entry.append(a);
@@ -109,15 +128,15 @@ function display(restart=false) {
   if(!keepPlaying) {
     epoch++;
     run=restart?run+1:1;
-    prev=null; tail=[]; step=0;
+    prev=null; tail=[]; step=0; shapeLog?.reset();
     since=performance.now();
     enable(false);
     $('loading').hidden=false;
     $('loading').textContent=restart?'Restarting…':'Starting '+item.name+'…';
     $('replayText').textContent=restart?'Restarting…':'Restart';
   } else enable(true);
-  $('session').textContent=done?'Beyond Indigo':'Round '+roundOf(index)+' / 2';
-  $('sessions').setAttribute('aria-label',$('session').textContent+' · Beyond Indigo review menu');
+  $('session').textContent=done?title:'Round '+roundOf(index)+' / 2';
+  $('sessions').setAttribute('aria-label',$('session').textContent+' · '+title+' review menu');
   $('progress').textContent=done?'Complete':(index%SIZE+1)+' of '+SIZE;
   $('actions').hidden=done;
   $('origin').textContent=(done?'All reviewed · ':'')+'Child of '+label(item.line);
@@ -126,7 +145,7 @@ function display(restart=false) {
   $('replay').title='Restart '+item.name+' from seed';
   $('replay').setAttribute('aria-label',$('replay').title);
   $('world').setAttribute('aria-label',item.name+', live simulation, run '+run);
-  document.title=item.name+(run>1?' · Run '+run:'')+' · Beyond Indigo';
+  document.title=item.name+(run>1?' · Run '+run:'')+' · '+title;
   $('segments').replaceChildren();
   for(let i=0;i<queue.length;i++) {
     const marker=document.createElement('i');
@@ -143,6 +162,7 @@ function observe(pos,change) {
     tail.push(sample(pos,prev,change.doc.world.boundary_conditions===1));
     if(tail.length>12) tail.shift();
   }
+  shapeLog?.observe(pos,step,tail.at(-1));
   prev=pos;
   if(!ready) {
     $('loading').hidden=true;
@@ -154,12 +174,13 @@ function capture() {
   const item=current();
   return {index:state.index,child:item.id,subject:'creature',family:item.line,
     round:roundOf(state.index),run,step,physicsRate:speed.rate,stepsPerSecond:HZ*speed.rate,
-    elapsedMs:Math.round(performance.now()-since),mode:'seed',tail:tail.slice()};
+    elapsedMs:Math.round(performance.now()-since),mode:'seed',tail:tail.slice(),
+    ...(shapeLog?{shapeHistory:shapeLog.snapshot()}:{})};
 }
 function record(data) {
   state.events.push({type:'morph-review',study:STUDY,cohort,eventId:uuid(),
     time:new Date().toISOString(),...data});
-  state.index=position(state.events,queue);
+  state.index=position(state.events,queue,STUDY);
   persist();
   display();
   flush();
@@ -221,7 +242,7 @@ $('sessions').onclick=()=>{
 $('close').onclick=()=>$('drawer').close();
 $('download').onclick=()=>{
   const link=document.createElement('a');
-  link.download='Beyond-Indigo-feedback-13.json';
+  link.download=title.replaceAll(' ','-')+'-feedback-'+STUDY+'.json';
   link.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),10000);
