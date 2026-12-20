@@ -88,13 +88,13 @@ export class Immersive {
   private active = false;
   private exitButton: HTMLButtonElement | null = null;
   private marks: HTMLElement | null = null;
-  private onMark: ((mark: 'up' | 'down' | 'note', note?: string) => void) | null = null;
+  private onMark: ((mark: 'up' | 'down' | 'note', note?: string, tappedAt?: number) => void) | null = null;
 
   /**
    * Show 👍 / 👎 / 📝 beside the exit button while immersed, so a verdict can
    * be logged without bringing the UI back. See `telemetry/telemetry.ts`.
    */
-  setMarkHandler(handler: (mark: 'up' | 'down' | 'note', note?: string) => void): void {
+  setMarkHandler(handler: (mark: 'up' | 'down' | 'note', note?: string, tappedAt?: number) => void): void {
     this.onMark = handler;
   }
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -288,8 +288,9 @@ export class Immersive {
         mb.addEventListener('click', (e) => {
           e.stopPropagation();
           if (mark === 'note') {
+            const tappedAt = performance.now();
             const note = window.prompt('What are you seeing?');
-            if (note !== null && note.trim() !== '') this.onMark?.('note', note);
+            if (note !== null && note.trim() !== '') this.onMark?.('note', note, tappedAt);
           } else {
             this.onMark?.(mark);
           }

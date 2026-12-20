@@ -163,8 +163,9 @@ export class EvolveTab {
     const down = this.button('👎', ICON + 'font-size:1.1em;', () => send({ kind: 'logMark', mark: 'down' }));
     down.title = 'Log: this is bad (N)';
     const note = this.button('📝', ICON + 'font-size:1.1em;', () => {
+      const tappedAt = performance.now();
       const text = window.prompt('What are you seeing?');
-      if (text !== null && text.trim() !== '') send({ kind: 'logMark', mark: 'note', note: text });
+      if (text !== null && text.trim() !== '') send({ kind: 'logMark', mark: 'note', note: text, tappedAt });
     });
     note.title = 'Log a description of what is happening right now';
     marks.append(marksLabel, up, down, note);

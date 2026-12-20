@@ -162,6 +162,7 @@ import { MorphTimeline, startOf } from '../morph/morph.ts';
 import { Evolver } from '../evolve/evolve.ts';
 import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts';
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
+import { MotionTrace } from '../telemetry/motionTrace.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
 import { Heat, dyingScore, heatConfig, heatWorld } from '../telemetry/heat.ts';
@@ -264,6 +265,7 @@ const TAKES_THE_WHEEL: ReadonlySet<Command['kind']> = new Set<Command['kind']>([
 
 /** Everything `Orchestrator.create` needs. All GPU-adjacent, all injected. */
 export interface OrchestratorOptions {
+  readonly motionFeedback?: boolean;
   readonly device: GPUDevice;
   readonly surface: Surface;
   /** Preset to open with. Defaults to the desktop's own default. */
@@ -436,6 +438,7 @@ export class Orchestrator implements CommandBus {
 
   /** Samples and 👍/👎 marks to the server log. See `telemetry/telemetry.ts`. */
   private readonly telemetry = new Telemetry();
+  private motionTrace?: MotionTrace;
 
   /**
    * Which controls get used, to the same log. Gathering only -- see
@@ -878,6 +881,14 @@ export class Orchestrator implements CommandBus {
       webcam: opts.webcam ?? null,
     });
     if (opts.pathVersion) orchestrator.evolver.settings.motion = opts.pathVersion;
+    if (opts.motionFeedback) {
+      try {
+        orchestrator.motionTrace = new MotionTrace(opts.device);
+        orchestrator.telemetry.onHide(() => orchestrator.motionTrace?.clear());
+      } catch {
+        orchestrator.notify('Motion sampling unavailable. Ordinary feedback is still on.');
+      }
+    }
     // The attractor pool loads in the background: from localStorage if this
     // browser has one, otherwise seeded from the save library, baked on the GPU. The
     // Evolve panel says "preparing" until it lands; nothing else waits on it.
@@ -1447,6 +1458,15 @@ export class Orchestrator implements CommandBus {
     afterTimedSubmit();
     this.temperatureProbe.afterSubmit(performance.now());
     this.pictureProbe?.afterSubmit(performance.now());
+    if (this.motionTrace) {
+      if (!this.evolver.running || document.hidden) this.motionTrace.clear();
+      else if (!this.paused) this.motionTrace.observe(this.system, () => {
+        const goal = this.evolver.destination;
+        if (!goal) return null;
+        const { planner, route, w } = this.evolver.debug();
+        return { project: this.project, goal, planner, route, phase: r4(w), leg: this.evolver.arrivals };
+      });
+    }
 
     // AFTER submit, and it has to be: `mapAsync` may not be called while the
     // encoder that writes the buffer is still open. It resolves on a later
@@ -3665,10 +3685,14 @@ export class Orchestrator implements CommandBus {
 
       case 'logMark': {
         const note = command.note?.trim().slice(0, 500);
-        this.telemetry.mark(command.mark, note, this.snapshot());
-        this.notify(
-          command.mark === 'up' ? '👍 marked' : command.mark === 'down' ? '👎 marked' : '📝 noted',
-        );
+        const motion = this.evolver.running && this.motionTrace
+          ? this.motionTrace.at(command.tappedAt ?? performance.now()) : undefined;
+        this.telemetry.mark(command.mark, note, {
+          ...this.snapshot(), ...(motion ? { motion } : {}),
+        });
+        const message = command.mark === 'up' ? '👍 marked' : command.mark === 'down' ? '👎 marked' : '📝 noted';
+        const extra = motion?.frames.length ? ' · motion included' : ' · no motion samples';
+        this.notify(motion ? message + extra : message);
         return;
       }
 

@@ -141,7 +141,20 @@ export class Telemetry {
     if (!this.enabled || this.queue.length === 0) return;
     const batch = this.queue;
     this.queue = [];
+    this.send(batch, beacon);
+  }
+
+  private send(batch: object[], beacon: boolean): void {
     const body = JSON.stringify({ sid: this.sessionId, events: batch });
+    // A few retried motion marks can exceed the receiver's 256 KiB cap.
+    // Split by actual UTF-8 length. Keep sequence numbers on retries.
+    const bytes = new TextEncoder().encode(body).byteLength;
+    if (bytes > 220 * 1024 && batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2);
+      this.send(batch.slice(0, mid), beacon);
+      this.send(batch.slice(mid), beacon);
+      return;
+    }
     if (beacon && typeof navigator.sendBeacon === 'function') {
       try {
         if (navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'application/json' }))) return;
@@ -153,7 +166,7 @@ export class Telemetry {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
-      keepalive: body.length < 60_000,
+      keepalive: bytes < 60_000,
     })
       .then((r) => {
         if (!r.ok) throw new Error(String(r.status));

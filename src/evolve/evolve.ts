@@ -723,6 +723,11 @@ export class Evolver {
    * one (Indigo Flame Society) is judged on its own motion, not against the
    * racing of the big breath it just came out of.
    */
+  /** Numeric target for opt-in motion feedback. The pool remains private. */
+  get destination(): Project | undefined {
+    return this.running ? this.leg?.to.project : undefined;
+  }
+
   get arrivals(): number {
     return this.arrivalCount;
   }

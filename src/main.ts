@@ -231,6 +231,10 @@ async function start(): Promise<void> {
     ...(params.has('preset') ? { presetName: params.get('preset') ?? undefined } : {}),
     // Evolving from the moment the page opens; `?noevolve` for a still start.
     autoEvolve: !params.has('noevolve'),
+    // A URL alone cannot enable uploads. Ask on every visit, with no saved preference.
+    motionFeedback: params.get('feedback') === 'motion' && window.confirm(
+      'Include up to six seconds of simulated particle motion, trail values and transition rules with each feedback mark this visit? The site sends them to the studio log only when you mark a moment. Cancel for ordinary feedback.',
+    ),
     pathVersion: params.get('path') === 'classic' ? 'classic'
       : params.get('path') === '22' ? 'tour22'
       : params.get('path') === '23' ? 'path23' : 'path',
