@@ -1,0 +1,26 @@
+:root{--accent:#b7f4df}
+#session{font-weight:560}
+#segments .done{background:#418976}
+#segments .active{background:#bef6e4;box-shadow:0 0 8px #76e5c3}
+#segments i:nth-child(7){margin-left:10px}
+#progress{font-size:13px;white-space:nowrap}
+#name{overflow-wrap:anywhere}
+.title{margin-bottom:13px}
+#origin{margin-bottom:1px}
+#loading{max-width:100%;background:#000b;border-radius:14px}
+#roster{border-block:1px solid var(--line);padding:8px 0}
+summary{cursor:pointer;padding:6px 0;color:var(--accent)}
+#lineup h3{font-size:14px;color:var(--muted);font-weight:500;margin:14px 0 4px}
+#lineup a{display:flex;justify-content:space-between;text-align:left;gap:10px;font-size:14px}
+#lineup a span{color:var(--muted);font-size:12px;text-align:right}
+#lineup a.now{background:#1e3332}
+#download{color:var(--accent)}
+@media(max-width:365px){
+  header button{padding:0 3px;gap:4px}
+  header .row{gap:2px}
+  .actions{gap:6px}
+  .actions button{padding-inline:8px}
+  #progress{font-size:12px}
+  #origin{font-size:12px}
+  #session{font-size:13px}
+}
