@@ -54,3 +54,10 @@ p{font-size:14px}#list{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
   header{align-self:end;padding-bottom:22px}
   .subject{margin:12px 0}
 }
+
+/* Fit the studio slider inside the artwork, clear of the timeline and votes. */
+.stage{container-type:size}
+.stage #fluoddity-physics{position:absolute!important;top:8px!important}
+.stage #fluoddity-physics.touch-rate{top:auto!important;bottom:8px!important}
+.stage #fluoddity-physics input{height:clamp(60px,100cqh - 100px,256px)!important}
+.stage #fluoddity-physics svg{width:26px;height:26px;stroke:none}

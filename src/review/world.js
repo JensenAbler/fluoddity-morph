@@ -6,7 +6,7 @@ import bloomDownsample from '../assembler/shaders/bloomDownsample.wgsl';
 import bloomUpsample from '../assembler/shaders/bloomUpsample.wgsl';
 import frameAssembly from '../assembler/shaders/frameAssembly.wgsl';
 const shader={entityUpdate,canvas:canvasShader,camBrush,bloomDownsample,bloomUpsample,frameAssembly};
-import { ReviewClock, STRIDE } from './clock.js';
+import { ReviewClock, STRIDE, splitSteps } from './clock.js';
 const W=512, H=1024, N=300000;
   const FLAT=[
     ['sensor','gain angle distance mutation_scale'],
@@ -34,7 +34,7 @@ const W=512, H=1024, N=300000;
     return x;
   }
 
-export async function runWorld(canvas,doc,advance,observe){
+export async function runWorld(canvas,doc,advance,observe,speed){
     const RW=840, RH=1680;
     if(!navigator.gpu)throw Error('WebGPU is unavailable. Open this page in Safari or Chrome with WebGPU enabled.');
     const c=doc.configs[0], config=pack(c), w=doc.world;
@@ -148,52 +148,59 @@ export async function runWorld(canvas,doc,advance,observe){
         if(fault)throw fault;
         const now=await new Promise(resolve=>requestAnimationFrame(resolve));
         if(document.hidden)continue;
-        const steps=clock.take(now,remaining || STRIDE);
-        if(!steps)continue;
-        if(remaining===0) {
-          change=advance();
-          if(change.reset)end=-1;
-          if(change.rule)d.queue.writeBuffer(cfg,0,new Float32Array(change.rule));
-          remaining=STRIDE;
-        }
-        // Step zero initializes the field. Subsequent draws continue the
-        // same ping-pong buffers even on odd-numbered substeps.
-        const start=end+1;
-        end=Math.max(0,end)+steps;
-        remaining-=steps;
-        const enc=d.createCommandEncoder();
-        function draw(view,pipe,groups,load=false,n=1){
-          const pass=enc.beginRenderPass({colorAttachments:[{view,loadOp:load?'load':'clear',
-            storeOp:'store',clearValue:[0,0,0,pipe===brush||pipe===trail?0:1]}]});
-          pass.setPipeline(pipe);groups.forEach((g,i)=>pass.setBindGroup(i,g));pass.draw(4,n);pass.end();
-        }
-        for(let k=start;k<=end;k++){
-          const {ub,vb,cg,tg}=slots[k-start];
-          iu[16]=iv[8]=k;
-          d.queue.writeBuffer(ub,0,u);d.queue.writeBuffer(vb,0,v);
-          const step=enc.beginComputePass();
-          step.setPipeline(comp);step.setBindGroup(0,cg);step.setBindGroup(1,cu[k%2]);
-          step.dispatchWorkgroups(Math.ceil(N/256));step.end();
-          draw(field[1-k%2],trail,[tg,tu[k%2]]);
-        }
-        draw(hdr,brush,[camBind],false,N);
-        for(const args of passes)draw(...args);
-        draw(context.getCurrentTexture().createView(),assemble,display);
+        const rate=speed.rate;
+        const budget=clock.take(now,Infinity,rate);
+        if(!budget)continue;
+        for(const part of splitSteps(budget,remaining)) {
+          const {steps,first,present}=part;
+          if(first) {
+            change=advance();
+            if(change.reset)end=-1;
+            if(change.rule)d.queue.writeBuffer(cfg,0,new Float32Array(change.rule));
+          }
+          // Step zero initializes the field. Subsequent draws continue the
+          // same ping-pong buffers even on odd-numbered substeps.
+          const start=end+1;
+          end=Math.max(0,end)+steps;
+          remaining=part.remaining;
+          const enc=d.createCommandEncoder();
+          function draw(view,pipe,groups,load=false,n=1){
+            const pass=enc.beginRenderPass({colorAttachments:[{view,loadOp:load?'load':'clear',
+              storeOp:'store',clearValue:[0,0,0,pipe===brush||pipe===trail?0:1]}]});
+            pass.setPipeline(pipe);groups.forEach((g,i)=>pass.setBindGroup(i,g));pass.draw(4,n);pass.end();
+          }
+          for(let k=start;k<=end;k++){
+            const {ub,vb,cg,tg}=slots[k-start];
+            iu[16]=iv[8]=k;
+            d.queue.writeBuffer(ub,0,u);d.queue.writeBuffer(vb,0,v);
+            const step=enc.beginComputePass();
+            step.setPipeline(comp);step.setBindGroup(0,cg);step.setBindGroup(1,cu[k%2]);
+            step.dispatchWorkgroups(Math.ceil(N/256));step.end();
+            draw(field[1-k%2],trail,[tg,tu[k%2]]);
+          }
+          if(present) {
+            draw(hdr,brush,[camBind],false,N);
+            for(const args of passes)draw(...args);
+            draw(context.getCurrentTexture().createView(),assemble,display);
+          }
 
-        if(remaining>0) {
+          if(remaining>0) {
+            d.queue.submit([enc.finish()]);
+            await d.queue.onSubmittedWorkDone();
+            continue;
+          }
+          const pass=enc.beginComputePass();
+          pass.setPipeline(probe);pass.setBindGroup(0,watch);pass.dispatchWorkgroups(64);pass.end();
+          enc.copyBufferToBuffer(points,0,readback,0,32768);
           d.queue.submit([enc.finish()]);
-          await d.queue.onSubmittedWorkDone();
-          continue;
+          await readback.mapAsync(GPUMapMode.READ);
+          const pos=new Float32Array(readback.getMappedRange()).slice();
+          readback.unmap();
+          if(fault)throw fault;
+          observe(pos,change);
+          if(document.hidden)break;
         }
-        const pass=enc.beginComputePass();
-        pass.setPipeline(probe);pass.setBindGroup(0,watch);pass.dispatchWorkgroups(64);pass.end();
-        enc.copyBufferToBuffer(points,0,readback,0,32768);
-        d.queue.submit([enc.finish()]);
-        await readback.mapAsync(GPUMapMode.READ);
-        const pos=new Float32Array(readback.getMappedRange()).slice();
-        readback.unmap();
-        if(fault)throw fault;
-        observe(pos,change);
+        speed.presented(now);
       }
     } finally {
       document.removeEventListener('visibilitychange',resetClock);

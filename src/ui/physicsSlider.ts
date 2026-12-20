@@ -325,8 +325,8 @@ export class PhysicsSlider {
       title: '(Expensive) Global Simulation speed',
       body:
         'Determines how many physics updates occur per frame. ' +
-        'Click the fastforward icon to hide this slider. ' +
-        'Right click it to auto-calibrate physics speed.',
+        'Click the fastforward icon to hide this slider.' +
+        (opts.onCalibrate ? ' Right click it to auto-calibrate physics speed.' : ''),
     });
     this.tooltip.attach(this.button, help);
     this.tooltip.attach(this.slider, help);

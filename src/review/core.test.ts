@@ -77,7 +77,7 @@ test('the approvals merge once and leave existing likes and fresh catalogs alone
 });
 
 const clockFile='./clock.js';
-const { ReviewClock, STRIDE }=await import(clockFile);
+const { ReviewClock, STRIDE, splitSteps }=await import(clockFile);
 
 test('real-time review runs at 60 steps per second on different displays',()=>{
   for(const fps of [24,30,60,90,120,144]){
@@ -134,4 +134,34 @@ test('old transition-only ratings resume once, preserving subsequent navigation 
   assert.equal(resumeIndex({index:4,events},4),2);
   events.push({index:2,subject:'creature',eventId:'2'});
   assert.equal(resumeIndex({index:4,events},4),4);
+});
+
+test('review speeds keep every 14-step observation, including across live changes',()=>{
+  for(const fps of [60,120]) {
+    for(const rate of [1,2,5,14,15,31,60]) {
+      const clock=new ReviewClock();
+      let total=0,remaining=0,observations=0;
+      for(let i=0;i<fps;i++){
+        const budget=clock.take(1000*i/fps,Infinity,rate);
+        let presented=0;
+        for(const part of splitSteps(budget,remaining)){
+          assert.ok(part.steps>0 && part.steps<=14);
+          assert.equal(part.first,remaining===0);
+          total+=part.steps;
+          remaining=part.remaining;
+          if(!remaining) assert.equal(++observations*14,total);
+          if(part.present) presented++;
+        }
+        assert.equal(presented,budget>0?1:0);
+      }
+      assert.ok(Math.abs(total-rate*60)<=rate);
+      assert.equal(observations,Math.floor(total/14));
+    }
+  }
+  const live=new ReviewClock();
+  assert.equal(live.take(0,Infinity,1),1);
+  assert.equal(live.take(17,Infinity,60),60);
+  assert.deepEqual([...splitSteps(60,13)].map(p=>p.steps),[13,14,14,14,5]);
+  assert.equal(live.take(34,Infinity,1),1);
+  assert.equal(live.take(30000,Infinity,1),1);
 });

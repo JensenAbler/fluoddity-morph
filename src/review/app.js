@@ -6,6 +6,7 @@ import routes from './routes.json';
 import alternatives from './alternatives.json';
 import { encodeShareLink } from '../config/shareLink.ts';
 import { HZ } from './clock.js';
+import { mountSpeed } from './speed.js';
 import { runWorld } from './world.js';
 import { SESSION, Journey, completed, reviewed, afterFeedback, resumeIndex, mergeApprovals } from './core.js';
 
@@ -15,6 +16,7 @@ const rule=doc=>doc.configs[0].rule;
 const queue=deltas.map(([id,name,line,edits])=>({
   id,name,line,rule:new Float32Array(Object.assign([...rule(indigo)],edits))
 }));
+const speed=mountSpeed(document.querySelector('.stage'));
 const journey=new Journey([indigo,orchard,glass].map(d=>new Float32Array(rule(d))));
 const key='fluoddity.review.07';
 const sync=location.hostname==='fluoddity-morph.jensenabler.com';
@@ -140,7 +142,7 @@ function observe(pos,change) {
   }
 }
 function capture() {
-  return structuredClone({index:state.index,child:current().id,subject,stepsPerSecond:HZ,
+  return structuredClone({index:state.index,child:current().id,subject,physicsRate:speed.rate,stepsPerSecond:HZ*speed.rate,
     elapsedMs:Math.round(performance.now()-since),...journey.snapshot(),
     planned:journey.planned,initial:journey.initial});
 }
@@ -241,7 +243,7 @@ persist();
 flush();
 display();
 if(current()) $('loading').hidden=false;
-runWorld($('world'),indigo,()=>current()?journey.next():{},observe).catch(e=>{
+runWorld($('world'),indigo,()=>current()?journey.next():{},observe,speed).catch(e=>{
   unavailable=true;
   enable(false);
   $('loading').textContent=e.message+' Reload to retry.';
