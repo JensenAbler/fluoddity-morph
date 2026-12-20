@@ -43,6 +43,7 @@ import { BC } from '../particleSystem/config.ts';
 import { type Project, makeProject } from '../project/project.ts';
 import { blendCenter } from '../project/ruleBlend.ts';
 import { planTour22, type Tour22Path } from './tour22.js';
+import { planPath23 } from './path23.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -227,8 +228,8 @@ export type SpeedMode = 'static' | 'fluid';
 /**
  * How the creature moves.
  *
- *   path     Tour 22 plans a continuous route to the next favorite, including
- *            the hue curve. The studio still chooses the pair and the stride.
+ *   path     Rank routes between two favorites with the Path 23 motion model.
+ *   tour22   Use the unchanged Tour 22 route for comparison.
  *   classic  The original Path blend with a wander bump and quick family hops.
  *   leash  The older design: each gene is a spring chasing a target point on
  *          its own clock. Momentum, but the target leaves each favorite before
@@ -241,7 +242,7 @@ export type SpeedMode = 'static' | 'fluid';
  *          underneath, where the mutation hides the change, and breathe back
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
-export type MotionMode = 'path' | 'classic' | 'leash' | 'breathe';
+export type MotionMode = 'path' | 'tour22' | 'classic' | 'leash' | 'breathe';
 
 export interface EvolveSettings {
   /** See `MotionMode`. */
@@ -707,6 +708,12 @@ export class Evolver {
   /** Measured motion, from the Orchestrator's temperature probe. */
   private temperature = { relative: 1, cold: false, coldFor: 0, colorSpread: 1 };
   private arrivalCount = 0;
+  private incomingSpeeds?: readonly number[];
+
+  /** Only supplied when the user has enabled readback probes. */
+  setIncomingSpeeds(speeds?: readonly number[]): void {
+    this.incomingSpeeds = speeds;
+  }
 
   /**
    * How many favorites have been arrived at. The orchestrator watches it to
@@ -967,7 +974,7 @@ export class Evolver {
     {
       const c = origin.configs[0]!;
       this.legacyTwists =
-        (this.settings.motion === 'path' || this.settings.motion === 'classic') &&
+        (this.settings.motion === 'path' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
         c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
       this.hashHold = this.legacyTwists ? HASH_LANES.map(([gi, k]) => geneOf(origin, gi)[k]!) : null;
     }
@@ -1260,12 +1267,12 @@ export class Evolver {
     const here = origin?.project ?? this.current()!;
     const mode = this.settings.motion;
     let path: Tour22Path | null = null;
-    if (mode === 'path') {
+    if (mode === 'path' || mode === 'tour22') {
       try {
-        path = planTour22(here, to.project);
+        path = mode === 'path' ? planPath23(here, to.project, this.incomingSpeeds) : planTour22(here, to.project);
       } catch (error) {
         // A bad imported controller must not stop the animation loop.
-        console.warn('Tour 22 unavailable for this leg, using Classic', error);
+        console.warn('Neural route unavailable for this leg, using Classic', error);
       }
     }
     // Once steady twists are in force, held hash floats are just where they
@@ -1293,8 +1300,8 @@ export class Evolver {
   }
 
   /** The studio's automatic detours must not steer a second time. */
-  get usingTour22(): boolean {
-    return this.running && this.settings.motion === 'path' && this.leg?.path != null;
+  get usingNeuralPath(): boolean {
+    return this.running && this.leg?.path != null;
   }
 
   /** Travel one leg. Carry any remaining frame time into the next one. */
@@ -1442,7 +1449,7 @@ export class Evolver {
       this.base = this.current()!;
       this.leg = null;
     }
-    if (s.motion === 'path' || s.motion === 'classic') return this.stepPath(dt);
+    if (s.motion === 'path' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it
@@ -1599,7 +1606,7 @@ export class Evolver {
   /** The drift's internal position, for the telemetry log. */
   debug() {
     return {
-      planner: this.usingTour22 ? 'tour22' : this.leg ? 'classic' : null,
+      planner: this.leg?.path ? this.leg.mode === 'tour22' ? 'tour22' : 'path23' : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,

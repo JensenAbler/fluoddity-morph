@@ -141,6 +141,14 @@ export class TemperatureProbe {
   private failed = false;
   /** `colorSensitivity` of what is shown: hue = scale * signal (+ an offset that cancels). */
   private hueScale = 1;
+  private starts?: number[];
+
+  // A tiny copy of incoming velocities, local only. Never wait for a map
+  // or reuse readings from before a long pause.
+  motionStarts(nowMs: number, sqrtWorldSize: number): number[] | undefined {
+    if (!this.starts || nowMs - (this.latest.sampledAt ?? -Infinity) > 1500) return undefined;
+    return this.starts.map(v => v * 512 * sqrtWorldSize);
+  }
   /** Particle positions (x, y pairs) from about a second ago, and when. */
   private prevPos: Float32Array | null = null;
   private prevPosAt = 0;
@@ -247,6 +255,13 @@ export class TemperatureProbe {
       }
     }
     if (n === 0) return;
+    const speeds: number[] = [];
+    for (let i = 0; i < f.length; i += 8 * Math.max(1, Math.floor(f.length / (8 * 24)))) {
+      const v = Math.hypot(f[i + 2]!, f[i + 3]!);
+      if (Number.isFinite(v)) speeds.push(v);
+    }
+    speeds.sort((a, b) => a - b);
+    this.starts = speeds.length ? [0.1, 0.5, 0.9].map(q => speeds[Math.floor(q * speeds.length)]!) : undefined;
     const colorSpread = nc > 0 ? colorSpreadOf(cs / nc, sn / nc) : 1;
     const meanHue =
       nc > 0 && (cs !== 0 || sn !== 0)

@@ -274,8 +274,8 @@ export interface OrchestratorOptions {
    * that builds an orchestrator.
    */
   readonly autoEvolve?: boolean;
-  /** Open the original blend for a one-visit comparison on mobile. */
-  readonly classicPath?: boolean;
+  /** Compare one release for this visit without changing the saved pool. */
+  readonly pathVersion?: 'path' | 'tour22' | 'classic';
   /**
    * What to CALL the open project, whatever it was loaded from.
    *
@@ -877,7 +877,7 @@ export class Orchestrator implements CommandBus {
       mobile: opts.mobile ?? false,
       webcam: opts.webcam ?? null,
     });
-    if (opts.classicPath) orchestrator.evolver.settings.motion = 'classic';
+    if (opts.pathVersion) orchestrator.evolver.settings.motion = opts.pathVersion;
     // The attractor pool loads in the background: from localStorage if this
     // browser has one, otherwise seeded from the save library, baked on the GPU. The
     // Evolve panel says "preparing" until it lands; nothing else waits on it.
@@ -1006,6 +1006,8 @@ export class Orchestrator implements CommandBus {
         this.temperatureProbe.setHueScale(this.project.configs[0]?.colorSensitivity ?? 1);
         this.evolver.setTemperature(this.temperatureProbe.value);
       }
+      this.evolver.setIncomingSpeeds(this.probesEnabled
+        ? this.temperatureProbe?.motionStarts(performance.now(), this.system.sqrtWorldSize) : undefined);
       const next = this.evolver.step(dt);
       if (next !== null) this.setProject(next);
     }
@@ -1028,9 +1030,9 @@ export class Orchestrator implements CommandBus {
     if (!this.paused) {
       const dt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
       const c0 = this.project.configs[0];
-      // Tour 22 has already shaped the rule and neutral hue for the whole
+      // The neural planner has already shaped the rule and hue for the whole
       // crossing. Leave the other modes' live corrections independent.
-      const assist = (this.evolver.running && !this.evolver.usingTour22) || this.morph.playing;
+      const assist = (this.evolver.running && !this.evolver.usingNeuralPath) || this.morph.playing;
       this.hueAnchor.step(
         dt,
         assist,
@@ -1053,7 +1055,7 @@ export class Orchestrator implements CommandBus {
         temp?.meanSignal,
         temp?.particleSpread,
       );
-      const guardSize = this.evolver.usingTour22 ? 0 : this.guard.size;
+      const guardSize = this.evolver.usingNeuralPath ? 0 : this.guard.size;
       if (
         Math.abs(this.heat.level - this.appliedHeat) > 0.005 ||
         (this.heat.level === 0 && this.appliedHeat !== 0) ||
@@ -1507,7 +1509,7 @@ export class Orchestrator implements CommandBus {
    */
   private appearanceFor(config: SimulationConfig): readonly SwatchAppearance[] {
     // The hue anchor turns the wheel for display only (see `hueAnchor`).
-    const colorOffset = config.colorOffset + (this.evolver.usingTour22 ? 0 : this.hueAnchor.offset);
+    const colorOffset = config.colorOffset + (this.evolver.usingNeuralPath ? 0 : this.hueAnchor.offset);
     if (
       this.appearanceTable === null ||
       this.appearanceSensitivity !== config.colorSensitivity ||
@@ -2613,7 +2615,7 @@ export class Orchestrator implements CommandBus {
    */
   /** Upload `project` to the physics with the current heat applied (heat.ts). */
   private applyPhysics(project: Project): void {
-    if (this.evolver.usingTour22) {
+    if (this.evolver.usingNeuralPath) {
       // Also bypass any residual offsets easing out from a previous mode.
       this.system.applyProject(project.configs, project.world);
       this.appliedGuard = this.appliedHeat = 0;

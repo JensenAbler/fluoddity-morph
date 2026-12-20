@@ -125,9 +125,10 @@ export class EvolveTab {
     this.motionSelect = document.createElement('select');
     this.motionSelect.style.cssText = BUTTON;
     this.motionSelect.title =
-      'Tour 22 plans the motion and color between favorites. Classic uses the original blend and wander controls.';
+      'Path 23 compares motion between favorites. Tour 22 uses its original neural route. Classic blends with wander.';
     for (const [v, l] of [
-      ['path', 'Path — Tour 22'],
+      ['path', 'Path — 23'],
+      ['tour22', 'Path — Tour 22'],
       ['classic', 'Path — Classic'],
       ['leash', 'Leash — springs chase'],
       ['breathe', 'Breathe — mutate a favorite'],
@@ -354,7 +355,7 @@ export class EvolveTab {
     input.addEventListener('input', () => {
       const v = Number(input.value);
       value.textContent = fmt(v, spec.step, spec.unit);
-      const key = spec.key === 'linger' && this.motionSelect.value === 'path' ? 'tourLinger' : spec.key;
+      const key = spec.key === 'linger' && ['path', 'tour22'].includes(this.motionSelect.value) ? 'tourLinger' : spec.key;
       this.send({ kind: 'evolveSettings', settings: { [key]: v } as Partial<EvolveSettings> });
     });
     row.append(name, input, value);
@@ -461,14 +462,14 @@ export class EvolveTab {
     if (document.activeElement !== this.motionSelect) this.motionSelect.value = ev.settings.motion;
     for (const { input, value, spec } of this.sliders.values()) {
       if (document.activeElement === input) continue;
-      const key = spec.key === 'linger' && ev.settings.motion === 'path' ? 'tourLinger' : spec.key;
+      const key = spec.key === 'linger' && ['path', 'tour22'].includes(ev.settings.motion) ? 'tourLinger' : spec.key;
       const v = ev.settings[key] as number;
       input.value = String(v);
       value.textContent = fmt(v, spec.step, spec.unit);
     }
     for (const key of ['ruleWander', 'settingWander'] as const) {
       const slider = this.sliders.get(key);
-      if (slider) slider.input.disabled = ev.settings.motion === 'path';
+      if (slider) slider.input.disabled = ['path', 'tour22'].includes(ev.settings.motion);
     }
     const fluid = this.sliders.get('fluidSeconds');
     if (fluid !== undefined) fluid.input.disabled = ev.settings.mode === 'static';

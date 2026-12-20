@@ -18,6 +18,7 @@ const project = (key: string) => makeProject(fromDocument(docs[key]));
 
 function evolve(a: Project, b: Project) {
   const ev = new Evolver(() => 0.37);
+  ev.settings.motion = 'tour22';
   ev.setPool([{ name: 'Glass Comet', project: b, likes: 1 }]);
   assert.ok(ev.start(a));
   return ev;
@@ -40,7 +41,7 @@ function compare(actual: Project, expected: Project) {
   assert.ok(Math.abs(actual.world.trailPersistence - expected.world.trailPersistence) < 1e-8);
 }
 
-test('default studio Path follows the original Tour 22 player in both directions at all 504 ticks', () => {
+test('studio Tour 22 option follows the original Tour 22 player in both directions at all 504 ticks', () => {
   const before = JSON.stringify(docs);
   for (const { a, b } of pairs) for (const [from, to] of [[a, b], [b, a]]) {
     const start = project(from), end = project(to);
@@ -77,11 +78,11 @@ test('fractional frames, pause, Classic switching and a changed endpoint use the
   compare(ev.step(0)!, frame);
   assert.equal(ev.debug().planner, 'classic');
   const next = ev.step(1)!;
-  ev.settings.motion = 'path';
+  ev.settings.motion = 'tour22';
   compare(ev.step(0)!, next);
   compare(ev.step(dt)!, planTour22(next, variant)!.at(7.5 / 504));
   ev.stop();
-  assert.equal(ev.usingTour22, false);
+  assert.equal(ev.usingNeuralPath, false);
 });
 
 test('a single baked favorite holds still despite the steady seed, and overflow skips inference', () => {

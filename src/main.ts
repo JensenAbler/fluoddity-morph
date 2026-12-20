@@ -231,7 +231,7 @@ async function start(): Promise<void> {
     ...(params.has('preset') ? { presetName: params.get('preset') ?? undefined } : {}),
     // Evolving from the moment the page opens; `?noevolve` for a still start.
     autoEvolve: !params.has('noevolve'),
-    classicPath: params.get('path') === 'classic',
+    pathVersion: params.get('path') === 'classic' ? 'classic' : params.get('path') === '22' ? 'tour22' : 'path',
     ...(openWith !== undefined ? { openWith } : {}),
     // `?name=`. Display only, and applies on every path -- see the option.
     ...(urlOptions.name !== null ? { projectName: urlOptions.name } : {}),

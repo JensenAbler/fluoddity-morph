@@ -1,0 +1,4 @@
+import type { Project } from '../project/project.ts';
+import type { Tour22Path } from './tour22.js';
+
+export function planPath23(from: Project, to: Project, starts?: readonly number[]): Tour22Path | null;
