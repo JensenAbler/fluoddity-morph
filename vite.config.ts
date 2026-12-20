@@ -34,7 +34,7 @@ export default defineConfig({
   server: { port: 5173 },
   build: {
     target: 'esnext',
-    // Five entry points share the simulation shaders.
+    // Seven entry points share the simulation shaders.
     // review.html is the continuous morph review timeline.
     // beyond.html and afterglow.html test offspring from seed.
     //
@@ -57,6 +57,7 @@ export default defineConfig({
         beyond: path.join(here, 'beyond.html'),
         afterglow: path.join(here, 'afterglow.html'),
         nursery: path.join(here, 'nursery.html'),
+        undertow: path.join(here, 'undertow.html'),
       },
     },
   },

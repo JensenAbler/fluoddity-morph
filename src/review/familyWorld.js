@@ -201,8 +201,16 @@ export async function runFamilyWorld(canvas,advance,observe,speed,getEpoch=()=>0
             change=advance();
             if(!change?.doc){activeDoc=null;break;}
             if(change.reset || change.doc!==activeDoc){
+              // During a study path, update the current single-cohort config
+              // without rerunning step zero. Positions, velocities, field
+              // textures, and the trail ping-pong phase must all survive.
+              const carry=change.continuous && activeDoc && !change.reset;
+              if(carry && (activeDoc.world.boundary_conditions!==change.doc.world.boundary_conditions ||
+                  [activeDoc,change.doc].some(doc=>doc.configs[0].misc.cohorts!==1 ||
+                      doc.configs[0].sensor.mutation_scale!==0)))
+                throw Error('Incompatible live morph.');
               startVisit(change.doc);
-              end=-1;
+              if(!carry) end=-1;
             }
           }
           // Step zero initializes the field. Subsequent draws continue the
