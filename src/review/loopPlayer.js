@@ -1,4 +1,5 @@
 import data from './undertow.json';
+import {applyContinuity} from './continuity.js';
 import {mountSpeed} from './speed.js';
 import {runFamilyWorld} from './familyWorld.js';
 import {ShapeHistory} from './shapeHistory.js';
@@ -6,7 +7,7 @@ import {VERSION,Pilot,A,B,LENGTH} from './loopPolicy.js';
 import {STUDY as original,attribute,mailbox} from './loopEvents.js';
 
 const $=id=>document.getElementById(id);
-export function play({tour=null,extra={},study=original}={}){
+export function play({tour=null,extra={},study=original,continuity=false,onFirstFrame,onFailure}={}){
   const sid=crypto.randomUUID().replaceAll('-','');
   const sessionStart=performance.now();
   const speed=mountSpeed(document.querySelector('.stage'));
@@ -192,13 +193,15 @@ export function play({tour=null,extra={},study=original}={}){
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
   };
   function advance(){
-    const change=pilot.next();
+    const raw=pilot.next();
+    const change=continuity?applyContinuity(raw,pilot.parents):raw;
     if(tour)Object.assign(change,{pair:tour.pair.id,reverse:tour.reverse,held:tour.hold});
     return {...change,continuous:true,epoch:1};
   }
-  runFamilyWorld($('world'),advance,observe,speed,()=>1).catch(e=>{
+  runFamilyWorld($('world'),advance,observe,speed,()=>1,{continuity,onFirstFrame}).catch(e=>{
     failed=true;
     $('problem').disabled=$('star').disabled=true;
+    if(onFailure){onFailure(e);return;}
     $('loading').textContent=(e.message||String(e))+' Reload to retry.';
     $('loading').hidden=false;
   });

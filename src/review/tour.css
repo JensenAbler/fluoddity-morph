@@ -18,3 +18,7 @@
   .tour #open{font-size:12px}
 }
 @media(orientation:landscape) and (min-width:660px){.tour .direction{font-size:14px}}
+
+.tour #loading{line-height:1.5;text-align:center;max-width:min(88%,335px)}
+.tour #help:not([hidden]){display:block;padding:12px 2px 5px;color:var(--mint);font-weight:600}
+.tour #variant{color:var(--mint);font-size:13px}

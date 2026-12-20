@@ -24,10 +24,14 @@
     </header>
     <section class="stage">
       <canvas id="world" aria-label="Continuous live morph"></canvas>
-      <div id="loading" role="status">Opening the field…</div>
+      <div id="loading" role="status">
+        <span id="status">Opening the tour… If this preview stays here, open the live page in Safari.</span>
+        <a id="help" href="https://fluoddity-morph.jensenabler.com/tour.html">Open live tour ↗</a>
+      </div>
       <div id="receipt" hidden>
         <div class="line"><span id="ack" role="status"></span><button id="undo">Undo</button></div>
         <div id="categories" hidden>
+          <button data-issue="color">Color flashes</button>
           <button data-issue="stray">Strays stalled</button>
           <button data-issue="scene">Scene stalled</button>
           <button data-issue="momentum">Momentum</button>
@@ -55,6 +59,7 @@
   </main>
   <dialog id="drawer" aria-labelledby="details">
     <div class="line"><h2 id="details">Boomerang Tour</h2><button id="close">Done</button></div>
+    <p id="variant"></p>
     <p id="totals"></p>
     <p id="direction"></p>
     <p>Watch all ten pairs, then follow them back in reverse. Tap <strong>Loop pair</strong> to stay with these two. Resume tour continues from your next arrival.</p>
