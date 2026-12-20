@@ -31,7 +31,9 @@
     <footer>
       <div class="row title">
         <div><div id="origin"></div><h1 id="name" aria-live="polite"></h1></div>
-        <button id="replay" title="Restart this creature from seed"><svg><use href="#again"/></svg>Restart</button>
+        <div class="run-controls"><span id="run" aria-live="polite"></span>
+          <button id="replay" title="Restart this creature from seed"><svg><use href="#again"/></svg><span id="replayText">Restart</span></button>
+        </div>
       </div>
       <div id="track"><i></i></div>
       <div class="row subject" id="target">
@@ -58,10 +60,15 @@
     <div class="row"><h2>Review timeline</h2><button id="close">Close</button></div>
     <p id="count"></p>
     <button id="missed" class="primary" hidden></button>
-    <p>Watch as long as you like. Choose Transition during or after a handoff. A vote or comment saves it and returns you to Creature while the simulation keeps running. Only creature feedback advances the timeline. Use the right-hand slider to change speed, or tap the fast-forward button to hide or show it. 1× is real time. Restart opens the current creature from its seed.</p>
+    <section id="compare">
+      <h3>Compare in studio</h3>
+      <div id="comparisons"></div>
+      <p>Choose the same shape and speed for both. If prompted, apply the studio settings. The review stays in portrait.</p>
+    </section>
+    <p>Watch as long as you like. Choose Transition during or after a handoff. A vote or comment saves it and returns you to Creature while the simulation keeps running. Only creature feedback advances the timeline. Use the right-hand slider to change speed, or tap the fast-forward button to hide or show it. 1× is real time. Restart starts a new run of the same creature. Its parent is listed above its name.</p>
     <div id="list"></div>
     <p id="privacy">Your place is saved in this browser. Ratings, comments and motion samples sync privately to Alpha. Opening a session starts its next unrated creature from seed.</p>
-    <div class="row"><button id="download">Export feedback</button><a id="studio" target="_blank" rel="noopener">Open in studio ↗</a></div>
+    <div class="row"><button id="download">Export feedback</button></div>
   </dialog>
   <script type="module" src="./src/review/app.js"></script>
 </body>

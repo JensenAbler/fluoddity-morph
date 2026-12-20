@@ -8,7 +8,7 @@ import { encodeShareLink } from '../config/shareLink.ts';
 import { HZ } from './clock.js';
 import { mountSpeed } from './speed.js';
 import { runWorld } from './world.js';
-import { SESSION, Journey, completed, reviewed, afterFeedback, resumeIndex, mergeApprovals } from './core.js';
+import { SESSION, Journey, lineage, parentsOf, studioUrl, completed, reviewed, afterFeedback, resumeIndex, mergeApprovals } from './core.js';
 
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -17,6 +17,7 @@ const queue=deltas.map(([id,name,line,edits])=>({
   id,name,line,rule:new Float32Array(Object.assign([...rule(indigo)],edits))
 }));
 const speed=mountSpeed(document.querySelector('.stage'));
+const founders=new Map([['Indigo Flame Society',indigo],['Lightning Orchard',orchard],['Glasswing',glass]]);
 const journey=new Journey([indigo,orchard,glass].map(d=>new Float32Array(rule(d))));
 const key='fluoddity.review.07';
 const sync=location.hostname==='fluoddity-morph.jensenabler.com';
@@ -101,10 +102,46 @@ function enable(value) {
   $('undo').disabled=!active().length || stale;
   $('replay').disabled=!ready;
 }
-function display(old=null) {
+function compareLinks(item) {
+  const doc=structuredClone(indigo);
+  doc.configs[0].rule=Array.from(item.rule);
+  const rows=$('comparisons');
+  rows.replaceChildren();
+  function row(role,name,config) {
+    const entry=document.createElement('div');
+    const caption=document.createElement('div'), heading=document.createElement('small');
+    heading.textContent=role;
+    caption.append(heading,document.createTextNode(name));
+    entry.append(caption);
+    const fragment=encodeShareLink(config);
+    for(const square of [false,true]) {
+      const link=document.createElement('a');
+      const shape=square?'Square':'Portrait';
+      link.textContent=shape+' ↗';
+      link.setAttribute('aria-label','Open '+name+' in a '+shape.toLowerCase()+' world');
+      link.href=studioUrl(name,fragment,square);
+      link.target='_blank';
+      link.rel='noopener';
+      entry.append(link);
+    }
+    rows.append(entry);
+  }
+  row('Review creature',item.name,doc);
+  for(const parent of parentsOf(item.line)) row('Parent',parent,founders.get(parent));
+}
+let run=1;
+function display(old=null,restart=false) {
   const item=current(), index=state.index, s=session(index);
   const done=reviewed(active());
   const onLeg=!!old && old.id!==item?.id;
+  run=restart?run+1:1;
+  $('run').textContent=restart?'Run '+run:'';
+  $('replayText').textContent=restart?'Restarting…':'Restart';
+  $('replay').title=item?'Restart '+item.name+' from seed':'Restart';
+  $('replay').setAttribute('aria-label',$('replay').title);
+  document.title=(item?item.name+(restart?' · Run '+run:''):'Complete')+' · Morph review';
+  $('world').setAttribute('aria-label',item?item.name+', live simulation, run '+run:'Review complete');
+  $('compare').hidden=!item;
   enable(false);
   $('loading').hidden=true;
   $('actions').hidden=$('target').hidden=$('replay').hidden=!item;
@@ -126,15 +163,17 @@ function display(old=null) {
   journey.planned=planned;
   journey.sourceName=onLeg?old.name:null;
   journey.initial=onLeg&&!planned ? Array.from(journey.startRule) : null;
-  $('origin').textContent=onLeg?'From '+old.name:item.line;
+  $('origin').textContent=onLeg?'Morphing from '+old.name:lineage(item.line);
   since=performance.now();
-  const doc=structuredClone(indigo);
-  doc.configs[0].rule=Array.from(item.rule);
-  $('studio').href='./?noevolve&nocamera&name='+encodeURIComponent(item.name)+encodeShareLink(doc);
+  compareLinks(item);
 }
 function observe(pos,change) {
   if(!current() || !journey.observe(pos,change)) return;
-  if(!ready && !stale) { $('loading').hidden=true; enable(true); }
+  if(!ready && !stale) {
+    $('loading').hidden=true;
+    $('replayText').textContent='Restart';
+    enable(true);
+  }
   if(change.frame<=journey.total) {
     $('track').firstChild.style.width=(change.frame===journey.total?0:100*change.frame/journey.total)+'%';
     if(change.frame===journey.total) $('origin').textContent='Arrived · From '+journey.sourceName;
@@ -197,7 +236,7 @@ $('undo').onclick=()=>{
     record({undo:previous.eventId},previous.index,hold);
   }
 };
-$('replay').onclick=()=>display();
+$('replay').onclick=()=>display(null,true);
 $('sessions').onclick=()=>{
   const done=reviewed(active());
   $('count').textContent=done.size+' of '+queue.length+' reviewed · '+SESSION+' per session';

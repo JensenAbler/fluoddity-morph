@@ -160,3 +160,16 @@ export function resumeIndex(state,count) {
   }
   return state.index===count ? nextOpen(history,-1,count) : state.index;
 }
+
+// The route source and the genetic parent can be different creatures.
+export function parentsOf(line) {
+  return line==='Cross' ? ['Glasswing','Lightning Orchard'] : [line];
+}
+export function lineage(line) {
+  return 'Child of '+parentsOf(line).join(' × ');
+}
+export function studioUrl(name,fragment,square=false) {
+  const aspect=square?'1':'0.5';
+  return './?noevolve&nocamera&worldSize=0.5&canvasAspect='+aspect+
+    '&name='+encodeURIComponent(name)+fragment;
+}

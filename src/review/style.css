@@ -61,3 +61,14 @@ p{font-size:14px}#list{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .stage #fluoddity-physics.touch-rate{top:auto!important;bottom:8px!important}
 .stage #fluoddity-physics input{height:clamp(60px,100cqh - 100px,256px)!important}
 .stage #fluoddity-physics svg{width:26px;height:26px;stroke:none}
+
+.run-controls{display:flex;flex-direction:column;align-items:center;flex-shrink:0}
+#run{font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
+#run:empty{display:none}
+#compare{border-block:1px solid var(--line);margin-top:12px;padding-top:10px}
+#compare h3{font-weight:550;font-size:16px;margin:0 0 7px}
+#compare p{font-size:12px;margin:6px 0 12px}
+#comparisons>div{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto auto;gap:5px;margin:6px 0}
+#comparisons small{display:block;color:var(--muted);font-size:11px}
+#comparisons a{background:#242035;color:var(--accent);font-size:13px;padding:0 10px}
+@media(max-width:365px){#comparisons a{padding:0 5px}#comparisons{font-size:13px}}

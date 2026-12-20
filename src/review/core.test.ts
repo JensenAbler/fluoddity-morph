@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 // Load the same ES module as the browser.
 const src = './core.js';
-const { Journey, measure, completed, reviewed, afterFeedback, resumeIndex, nextOpen, mergeApprovals, POOL, interpolate } = await import(src);
+const { Journey, parentsOf, lineage, studioUrl, measure, completed, reviewed, afterFeedback, resumeIndex, nextOpen, mergeApprovals, POOL, interpolate } = await import(src);
 const data = (file:string) => JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
 const a = new Float32Array(80).fill(0.3), b = new Float32Array(80).fill(0.8);
 const anchors = [a,b,new Float32Array(80)];
@@ -164,4 +164,42 @@ test('review speeds keep every 14-step observation, including across live change
   assert.deepEqual([...splitSteps(60,13)].map(p=>p.steps),[13,14,14,14,5]);
   assert.equal(live.take(34,Infinity,1),1);
   assert.equal(live.take(30000,Infinity,1),1);
+});
+
+test('Dawn Swell restarts its own controller after morphing from Hidden Sea',()=>{
+  const [,,[id,name,parent,edits]]=data('children.json');
+  assert.equal(id,'m07-0332');
+  assert.equal(name,'Dawn Swell');
+  assert.equal(lineage(parent),'Child of Lightning Orchard');
+  const base=data('../../configs/Jensen/Indigo-flame-society.json').configs[0].rule;
+  const dawn=new Float32Array(Object.assign([...base],edits));
+  const orchard=new Float32Array(data('../../configs/Jensen/Lightning Orchard.json').configs[0].rule);
+  assert.deepEqual([...dawn.keys()].filter(i=>dawn[i]!==orchard[i]),[46,53,58,72]);
+  const [, [oldId,,,priorEdits]]=data('children.json');
+  const source=new Float32Array(Object.assign([...base],priorEdits));
+  const trip=new Journey([base,orchard,base]);
+  trip.start(source);
+  trip.observe([1,2],trip.next());
+  trip.start(dawn,oldId,4,2);
+  for(let k=0;k<16;k++) trip.next();
+  const stale=trip.next();
+  trip.start(dawn);
+  const restart=trip.next();
+  assert.equal(restart.reset,true);
+  assert.equal(trip.prev,null);
+  assert.equal(trip.fromId,null);
+  assert.equal(trip.observe([2,3],stale),false);
+  assert.deepEqual(restart.rule,dawn);
+  assert.equal(trip.next().reset,false);
+});
+test('both shapes open the same controller, with automatic evolution off',()=>{
+  assert.deepEqual(parentsOf('Cross'),['Glasswing','Lightning Orchard']);
+  for(const square of [true,false]){
+    const link=new URL(studioUrl('Lightning Orchard','#b=abc',square),'https://example.com/review.html');
+    assert.equal(link.searchParams.get('canvasAspect'),square?'1':'0.5');
+    assert.equal(link.searchParams.get('worldSize'),'0.5');
+    assert.equal(link.searchParams.get('name'),'Lightning Orchard');
+    assert.equal(link.searchParams.has('noevolve'),true);
+    assert.equal(link.hash,'#b=abc');
+  }
 });
