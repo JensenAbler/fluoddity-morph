@@ -8,6 +8,7 @@ import { encodeDocument, decodeDocument } from '../config/shareCodec.ts';
 import { loadSavedInto } from '../orchestrator/projectCommands.ts';
 import { makeProject, renamed, editSelected } from '../project/project.ts';
 import { readLetter, letterNotes, XENOLEX } from './catalog.ts';
+import { xenolexEntries } from './folder.ts';
 import { createPhysics } from './guided/physics.js';
 
 const read = (file: string) =>
@@ -27,6 +28,20 @@ test('File > Load lists one protected category outside the ordinary cycle', () =
     assert.equal(store.entry(XENOLEX, s.name)?.source, 'manifest');
     assert.equal(catalog.order.includes(s.name), false);
   }
+});
+
+test('File > Load follows the Xenolex order in all four groups', () => {
+  const names = ConfigStore.forTesting(manifest).catalog().categories[XENOLEX]!;
+  const expected = [
+    'A B C D E G H I', 'J K L M N O P Q', 'U R S T V F X W', 'Y Z Ph Ix Ion Wy Pip Tek',
+  ].join(' ').split(' ');
+  for (const script of ['Abrahadabra', 'Ogdoad', 'CZN']) {
+    const prefix = 'Guided - ' + script + ' ';
+    assert.deepEqual(xenolexEntries(names, prefix), expected.map(sign => prefix + sign));
+  }
+  assert.deepEqual(xenolexEntries(names, 'Wild - '), [
+    'Wild - Ogdoad O', 'Wild - CZN U', 'Wild - Abrahadabra X', 'Wild - Ogdoad Y', 'Wild - CZN Pip',
+  ]);
 });
 
 test('Every Xenolex save keeps its identity in Save As, export and Studio links', () => {

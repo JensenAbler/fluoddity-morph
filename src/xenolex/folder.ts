@@ -1,3 +1,18 @@
+// A Read Her, pp. 6–7. All three scripts share one sequence, including
+// the CZN chart, which runs down columns. Sort only when building the menu.
+const signs = 'A B C D E G H I J K L M N O P Q U R S T V F X W Y Z Ph Ix Ion Wy Pip Tek'.split(' ');
+const ranks = new Map(signs.map((sign, index) => [sign, index]));
+
+function signRank(name: string): number {
+  // Wild rows carry a script prefix. Their last token is still the sign.
+  return ranks.get(name.slice(name.lastIndexOf(' ') + 1)) ?? signs.length;
+}
+
+export function xenolexEntries(names: readonly string[], prefix: string): string[] {
+  return names.filter(name => name.startsWith(prefix))
+    .sort((a, b) => signRank(a) - signRank(b));
+}
+
 /** Keep full manifest identities for loading, while showing short names inside each group. */
 export function xenolexFolder(
   names: readonly string[],
@@ -44,7 +59,7 @@ export function xenolexFolder(
   for (const group of ['Wild', 'Abrahadabra', 'Ogdoad', 'CZN']) {
     const wild = group === 'Wild';
     const prefix = wild ? 'Wild - ' : `Guided - ${group} `;
-    const entries = names.filter((name) => name.startsWith(prefix));
+    const entries = xenolexEntries(names, prefix);
     if (entries.length === 0) continue;
     if (group === 'Abrahadabra') {
       const guided = document.createElement('div');
