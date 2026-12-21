@@ -181,7 +181,9 @@ export const MENU_HELP: Readonly<Record<string, string>> = {
   Trails: TOOL_HELP.trails,
 
   'Sphere View':
-    'Wrap the live particles or trail map around a slowly turning globe. Drag to turn, tap to stop or resume spin, and pinch or scroll to zoom. Choose a tool to return to flat editing.',
+    'Run the simulation on a sphere. Motion, sensors and trails follow the curved surface. Drag to turn, tap to toggle spin, pinch or scroll to zoom. Select again to return to flat physics.',
+  'Torus View':
+    'Show the standard simulation on a torus. Left and right meet around the ring, and top and bottom meet around the tube. Saved boundary settings still apply. Drag to turn, tap to toggle spin, pinch or scroll to zoom.',
   'Toggle Trail-Map View':
     'View the trails left behind by particles instead of the particles ' +
     'themselves. Hue indicates trail direction: Yellow-Green is up, Red is ' +

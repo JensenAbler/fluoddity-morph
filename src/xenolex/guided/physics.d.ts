@@ -9,7 +9,8 @@ export interface GuidedPhysics {
   setKey(key: string): void;
   /** Start a new swarm with the most recently selected target. */
   reset(): void;
-  /** Advance whole physics steps at the study rate of 60 steps per second. */
-  step(count: number): void;
+  /** Advance at 60 steps per second. Spherical mode uses equal-area
+   * coordinates for positions and orthonormal tangent velocities. */
+  step(count: number, spherical?: boolean): void;
 }
 export function createPhysics(key: string): GuidedPhysics;

@@ -7,6 +7,7 @@
 // keeps zoom anchored, and it lives in common.wgsl -- not in this file.
 #include "common.wgsl"
 #include "sphere.wgsl"
+#include "surfaceTrail.wgsl"
 #include "fullscreenQuad.wgsl"
 
 // Turns the canvas's stored magnitude into a sensible starting exposure, so the
@@ -47,8 +48,9 @@ fn globe_trail(uv: vec2f) -> vec3f {
 }
 
 fn globe_trail_side(n: vec3f) -> vec3f {
-    let uv = globe_samples(n, u.camera);
-    return (globe_trail(uv.xy) + globe_trail(uv.zw)) * globe_light(n.z);
+    let point = globe_normal(n, u.camera);
+    let v = sphere_trail_at(point, point, u.canvas_res.xy) / CANVAS_VALUE_SCALE;
+    return CANVAS_GAIN * hsv2rgb(vec3f(atan2(v.y, v.x) / 3.1415 / 2.0, 0.75, length(v))) * globe_light(n.z);
 }
 
 @fragment
@@ -62,6 +64,18 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
         let near = globe_trail_side(vec3f(p, z));
         let far = globe_trail_side(vec3f(p, -z));
         return vec4f(near + far, 1.0);
+    }
+    if (u.camera.w < 0.0) {
+        let p = ndc / globe_scale(u.canvas_res.zw, -u.camera.w);
+        let hits = torus_hits(p, u.camera);
+        var color = vec3f(0.0);
+        for (var j = 0u; j < 4u; j++) {
+            if (hits[j] > -1.5) {
+                let sample_info = torus_sample(p, hits[j], u.camera);
+                color += globe_trail(sample_info.xy) * sample_info.z;
+            }
+        }
+        return vec4f(color, 1.0);
     }
     let canvas_uv = screen_ndc_to_canvas_uv(ndc, u.canvas_res.xy, u.canvas_res.zw,
                                             u.camera.xy, u.camera.z);

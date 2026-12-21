@@ -1042,7 +1042,8 @@ export class Orchestrator implements CommandBus {
     // letting the whole picture strobe round the wheel. Display only.
     if (this.temperatureProbe !== null) {
       this.temperatureProbe.setHueScale(this.project.configs[0]?.colorSensitivity ?? 1);
-      this.temperatureProbe.setPicture(this.pictureProbe?.value ?? {});
+      // The camera's orbit is not evidence of particle motion.
+      this.temperatureProbe.setPicture(this.camera.state.sphere.enabled ? {} : this.pictureProbe?.value ?? {});
       this.hueAnchor.observe(this.temperatureProbe.value);
     }
     if (!this.paused) {
@@ -1114,6 +1115,9 @@ export class Orchestrator implements CommandBus {
     // camera must see the simulation mid-advance rather than only at the end.
     const letterSystem = this.letters.system;
     const visible = letterSystem ?? this.system;
+    // Switch in place. The same buffers now hold chart positions and local
+    // tangent components, so particle identities, trails and age survive.
+    visible.spherical = this.camera.state.sphere.spherical;
     const { steps, schedule, settling } = this.frameSchedule();
     this.system.physicsSteps = steps;
     // COASTING (Nov 16): a particle whose push vanishes glides to rest instead
@@ -1363,7 +1367,7 @@ export class Orchestrator implements CommandBus {
       letterSystem ? NO_OVERLAYS : this.overlayState(),
     );
     // THE PICTURE, exactly as presented this frame (pictureProbe.ts).
-    if (!this.paused && this.probesEnabled) {
+    if (!this.paused && this.probesEnabled && !this.camera.state.sphere.enabled) {
       this.pictureProbe ??= new PictureProbe(this.device);
       this.pictureProbe.record(encoder, this.surface.context.getCurrentTexture(), performance.now());
     }
@@ -1478,7 +1482,7 @@ export class Orchestrator implements CommandBus {
     this.temperatureProbe.afterSubmit(performance.now());
     this.pictureProbe?.afterSubmit(performance.now());
     if (this.motionTrace) {
-      if (!this.evolver.running || document.hidden) this.motionTrace.clear();
+      if (!this.evolver.running || document.hidden || visible.spherical) this.motionTrace.clear();
       else if (!this.paused) this.motionTrace.observe(this.system, () => {
         const goal = this.evolver.destination;
         if (!goal) return null;
@@ -4722,6 +4726,7 @@ export class Orchestrator implements CommandBus {
    * everything left out.
    */
   async probeFrame(): Promise<void> {
+    this.system.spherical = this.camera.state.sphere.spherical;
     this.system.physicsSteps = Math.max(1, Math.trunc(this.prefs.physicsSteps));
     const encoder = this.device.createCommandEncoder({ label: 'calibration probe' });
     // No shove: `shoveState` needs an InputState, and a probe has no user input

@@ -62,6 +62,8 @@
 // ============================================================================
 
 #include "common.wgsl"
+#include "surface.wgsl"
+#include "surfaceTrail.wgsl"
 // The hash family and get_cohort, shared with entityPick.wgsl so both agree on
 // which cohort a particle is in. The rule derivation in the same file is NOT
 // called from here any more: cohortRules.wgsl bakes each slot's rule into the
@@ -421,6 +423,28 @@ fn get_can(p: vec2f, bc: i32, bias: vec2f, weight: f32) -> vec4f {
 // texture, where past the edge has to mean something; this is a distance to a
 // point the user is pointing at. In BC_WRAP a shove near the edge does not
 // reach around to the far side, because the cursor is not there.
+// A sensor follows a great-circle displacement. Both its signal and any
+// painted or camera trail are read in the listener's tangent frame.
+fn spherical_signal(n: vec3f, offset: vec2f, bias: vec2f, weight: f32) -> vec4f {
+    let tap = sphere_step(n, offset);
+    let trail = sphere_trail_at(n, tap, canvas_res()) / (CANVAS_VALUE_SCALE * weight);
+    var extra = vec2f(0.0);
+    if (strafe_field_active() || camera_trails_strength() != 0.0) {
+        let p = uv_to_world(sphere_uv(tap), canvas_res());
+        let painted = get_field(p, BC_BOUNCE).ba * trails_strength()
+                    + get_camera(p, BC_BOUNCE, camera_trails_strength());
+        extra = sphere_transport(tap, n, painted);
+    }
+    return vec4f(trail + extra + bias, 0.0, 0.0);
+}
+
+fn spherical_gravity(n: vec3f, radial: bool) -> vec2f {
+    let basis = sphere_basis(n);
+    if (!radial) { return transpose(basis) * vec3f(0.0,1.0,0.0); }
+    let outward = transpose(basis) * vec3f(0.0,0.0,-1.0);
+    return outward / max(1e-7, length(outward));
+}
+
 const SHOVE_MULTIPLIER: f32 = 8.0;
 fn get_shove(p: vec2f) -> vec2f {
     let shove_strength = u.shove.z;
@@ -603,10 +627,16 @@ fn deposit(index: u32, pos: vec2f, vel: vec2f, size: f32, weight: f32) {
     // In BC_WRAP a deposit past an edge wraps onto the far side, as the particle
     // itself would; in every other mode it falls off the canvas and is dropped.
     var uv = world_to_uv(pos, res) + offset_px / res;
-    if (world_boundary_conditions(u.world) == BC_WRAP) {
-        uv = fract(uv);
+    let spherical = u.world.bounds.w > 0.5;
+    var origin = vec3f(0,0,1);
+    if (spherical) {
+        // Draw the Gaussian in tangent space. A splat can cross any cut.
+        origin = sphere_decode(world_to_uv(pos, res));
+        uv = sphere_uv(sphere_step(origin, offset_px / px_per_world));
+    } else {
+        if (world_boundary_conditions(u.world) == BC_WRAP) { uv = fract(uv); }
+        if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return; }
     }
-    if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return; }
 
     // Read as a texture coordinate, v counts rows from the texture's first row
     // -- the row `get_can` samples at that same v -- so this pixel, indexed
@@ -622,7 +652,12 @@ fn deposit(index: u32, pos: vec2f, vel: vec2f, size: f32, weight: f32) {
     let P = clamp(world_trail_persistence(u.world),
                   TRAIL_PERSISTENCE_MIN, TRAIL_PERSISTENCE_MAX);
     let premult = (1.0 - P) / P;
-    let value = vel * weight * amount * premult * CANVAS_VALUE_SCALE * SPLAT_FIXED_SCALE;
+    var signal = vel;
+    if (spherical) {
+        let texel = sphere_decode((vec2f(pixel) + 0.5) / res);
+        signal = sphere_transport(origin, texel, vel);
+    }
+    let value = signal * weight * amount * premult * CANVAS_VALUE_SCALE * SPLAT_FIXED_SCALE;
     // Clamped inside i32 before converting; a single deposit that large is
     // already far past what the canvas can hold (see SPLAT_FIXED_SCALE).
     let fixed = vec2i(round(clamp(value, vec2f(-2.0e9), vec2f(2.0e9))));
@@ -918,7 +953,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Which way is "down", for all three gravity channels. Taken here rather than
     // beside the two motion channels below because the trails channel needs it
     // NOW, to bias the reads on the next line.
-    let gravity_dir = gravity_direction(pos, config);
+    let spherical = u.world.bounds.w > 0.5;
+    var normal = vec3f(0,0,1);
+    var gravity_dir = gravity_direction(pos, config);
+    if (spherical) {
+        normal = sphere_decode(world_to_uv(pos, canvas_resolution));
+        gravity_dir = spherical_gravity(normal, cfg_radial_gravity(config));
+    }
 
     // GRAVITY (TRAILS): a constant added to what the sensors report, negated on
     // the same convention as the other two so a positive slider means "down".
@@ -956,8 +997,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Read the trails from canvas.
     let bc = world_boundary_conditions(u.world);
     let trail_weight = cfg_trail_weight(config);
-    var ltap = get_can(pos + left_sensor_offset, bc, trail_bias, trail_weight);
-    var rtap = get_can(pos + right_sensor_offset, bc, trail_bias, trail_weight);
+    var ltap: vec4f;
+    var rtap: vec4f;
+    if (spherical) {
+        ltap = spherical_signal(normal, left_sensor_offset, trail_bias, trail_weight);
+        rtap = spherical_signal(normal, right_sensor_offset, trail_bias, trail_weight);
+    } else {
+        ltap = get_can(pos + left_sensor_offset, bc, trail_bias, trail_weight);
+        rtap = get_can(pos + right_sensor_offset, bc, trail_bias, trail_weight);
+    }
 
     // NO RULE DERIVATION HERE. The generate-or-mutate branch runs once per
     // config slot in cohortRules.wgsl, and the black box below reads the result
@@ -1028,6 +1076,44 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // further up, because the third channel (Trails) biases the sensor read and
     // so needs it before this point -- see the call there.
     vel += 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_force(config)) * gravity_dir;
+
+    if (spherical) {
+        // Integrate once on S², carrying the heading along the arc. Neither
+        // atlas cuts nor chart corners are physical walls or reset points.
+        let delta = vel + strafe * cfg_strafe_power(config)
+                  - (0.01 / sqrt_world_size) * gravity_expand(cfg_gravity_strafe(config)) * gravity_dir;
+        var point = sphere_step(normal, delta);
+        vel = sphere_carry(normal, point, delta, vel);
+        if (strafe_field_active() || camera_walls_strength() != 0.0) {
+            let push = get_walls(uv_to_world(sphere_uv(point), canvas_resolution), BC_BOUNCE);
+            let pushed = sphere_step(point, push);
+            vel = sphere_carry(point, pushed, push, vel);
+            point = pushed;
+        }
+        if (cfg_cohort_fences(config) && cfg_initial_conditions(config) == IC_GRID) {
+            let extent = world_half_extent_from_res(canvas_resolution);
+            let cell = 2.0 * extent / grid_cells(max(1, cfg_cohorts(config)), extent);
+            var radius = 0.5 * min(cell.x, cell.y);
+            var home = sphere_decode(world_to_uv(initial_position(index, config), canvas_resolution));
+            let circle = world_path_circle(u.world);
+            if (circle > 0.0 && cfg_cohorts(config) == 1) {
+                home = vec3f(0,0,1);
+                radius = mix(min(extent.x, extent.y), PI * SPHERE_RADIUS, clamp(circle - 1.0, 0.0, 1.0));
+            }
+            let back = sphere_toward(point, home);
+            let excess = length(back) - radius;
+            if (excess > 0.0) {
+                let correction = excess * normalize(back);
+                let fixed_point = sphere_step(point, 0.51 * correction);
+                vel = sphere_transport(point, fixed_point, vel + 0.001 * correction);
+                point = fixed_point;
+            }
+        }
+        pos = uv_to_world(sphere_uv(point), canvas_resolution);
+        entities[index] = make_entity(pos, vel, e_size(e), config_index, col_params);
+        if (!coasting) { deposit(index, pos, vel, e_size(e), trail_weight); }
+        return;
+    }
 
     // Move: add vel and strafe to pos.
     pos += vel;

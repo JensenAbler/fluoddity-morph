@@ -172,6 +172,8 @@ export class Camera {
   private readonly camBrushUniforms: GPUBuffer;
   private readonly accumUniforms: GPUBuffer;
   private readonly canvasSampler: GPUSampler;
+  private readonly torusSampler: GPUSampler;
+  private readonly torusGroups = new WeakMap<GPUTextureView, GPUBindGroup>();
 
   /**
    * Bind groups for the canvas texture, keyed on the VIEW OBJECT's identity.
@@ -249,6 +251,11 @@ export class Camera {
       minFilter: 'linear',
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
+    });
+    // On a torus the texture footprint straddles both periodic seams.
+    this.torusSampler = device.createSampler({
+      label: 'torus-trails', magFilter: 'linear', minFilter: 'linear',
+      addressModeU: 'repeat', addressModeV: 'repeat',
     });
   }
 
@@ -678,17 +685,19 @@ export class Camera {
     if (this.trailPipeline === null || this.trailTextureLayout === null) return;
     if (this.trailUniformGroup === null) return;
 
-    let textures = this.canvasGroups.get(frame.canvas);
+    const torus = this.state.sphere.toroidal;
+    const groups = torus ? this.torusGroups : this.canvasGroups;
+    let textures = groups.get(frame.canvas);
     if (textures === undefined) {
       textures = this.device.createBindGroup({
         label: 'camera-canvas',
         layout: this.trailTextureLayout,
         entries: [
           { binding: 0, resource: frame.canvas },
-          { binding: 1, resource: this.canvasSampler },
+          { binding: 1, resource: torus ? this.torusSampler : this.canvasSampler },
         ],
       });
-      this.canvasGroups.set(frame.canvas, textures);
+      groups.set(frame.canvas, textures);
     }
 
     const pass = encoder.beginRenderPass({

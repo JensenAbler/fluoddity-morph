@@ -86,6 +86,155 @@ function read(field,x,y,vec,offset){
   vec[offset]=(field[a]*(1-u)+field[a+2]*u)*(1-v)+(field[b]*(1-u)+field[b+2]*u)*v;
   vec[offset+1]=(field[a+1]*(1-u)+field[a+3]*u)*(1-v)+(field[b+1]*(1-u)+field[b+3]*u)*v;
 }
+
+// Equal-area octahedral coordinates are storage only. All sensor distances,
+// movement and vector transport below are intrinsic to a sphere of area 4.
+// Its local frame is the rotation carrying +Z to the particle normal.
+// In packed form the tangent axes are (a,b,-nx) and (b,d,-ny).
+const INV_RADIUS = Math.sqrt(Math.PI);
+
+function sphereFrame(x, y, out) {
+  const ax = Math.abs(x), ay = Math.abs(y);
+  const h = 1 - ax - ay, r = 1 - Math.abs(h);
+  const phi = Math.PI/4 * (1 + (ay-ax)/Math.max(r,1e-14));
+  const c = (x < 0 ? -1 : 1) * Math.cos(phi);
+  const s = (y < 0 ? -1 : 1) * Math.sin(phi);
+  const xy = r * Math.sqrt(2 - r*r);
+  const z = h < 0 ? r*r-1 : 1-r*r;
+  out.nx = xy*c; out.ny = xy*s; out.nz = z;
+  out.a = 1 - (1-z)*c*c;
+  out.b = -(1-z)*c*s;
+  out.d = 1 - (1-z)*s*s;
+  return out;
+}
+
+// Walk a great circle from f in direction (u,v), then encode the endpoint.
+// The radial expression also works for small displacements near either pole.
+function sphereWalk(f, u, v, out) {
+  const len = Math.sqrt(u*u + v*v);
+  const c = Math.cos(len*INV_RADIUS);
+  const s = len ? Math.sin(len*INV_RADIUS)/len : 0;
+  const x = c*f.nx + s*(f.a*u + f.b*v);
+  const y = c*f.ny + s*(f.b*u + f.d*v);
+  const z = c*f.nz - s*(f.nx*u + f.ny*v);
+  const r = Math.min(1, Math.sqrt((x*x+y*y)/(1+Math.abs(z))));
+  const t = Math.atan2(Math.abs(y),Math.abs(x)) * (2/Math.PI);
+  const a = r*(1-t), b = r*t;
+  out.x = (x < 0 ? -1 : 1) * (z < 0 ? 1-b : a);
+  out.y = (y < 0 ? -1 : 1) * (z < 0 ? 1-a : b);
+}
+
+// Parallel transport X from f to g along their short arc. Its components in
+// g give the full two-dimensional rotation, including near chart boundaries.
+function sphereRotation(f, g, out) {
+  const t = (f.a*g.nx + f.b*g.ny - f.nx*g.nz) /
+            (1 + f.nx*g.nx + f.ny*g.ny + f.nz*g.nz);
+  const x = f.a - t*(f.nx+g.nx);
+  const y = f.b - t*(f.ny+g.ny);
+  const z = -f.nx - t*(f.nz+g.nz);
+  out.c = x*g.a + y*g.b - z*g.nx;
+  out.s = x*g.b + y*g.d - z*g.ny;
+}
+
+// Crossing a side of the square continues on that same side at the
+// reflected coordinate. Folding both axes connects all four corners.
+function sphereCell(i,j) {
+  if (i < 0 || i >= W) { i = i < 0 ? 0 : DIM; j = DIM-j; }
+  if (j < 0 || j >= W) { j = j < 0 ? 0 : DIM; i = DIM-i; }
+  return j*W+i;
+}
+
+let sphereGrid;
+class SphereGrid {
+  constructor() {
+    this.frames = Array.from({ length: SZ }, (_,i) => sphereFrame(
+      (2*(i%W)+1)/W-1, (2*(i/W|0)+1)/W-1, {}));
+    this.origin = {};
+    this.endpoint = {};
+    this.point = {};
+    this.rot = {};
+    this.rho = new Float64Array(4);
+    // Cache four bilinear taps one cell-length away along orthogonal
+    // tangent directions. Density is scalar. Trail vectors rotate into
+    // the receiving cell's frame before averaging.
+    this.cell = new Uint16Array(SZ*16);
+    this.weight = new F32(SZ*16);
+    this.cosine = new F32(SZ*16);
+    this.sine = new F32(SZ*16);
+    const h = 2/W;
+    for (let i = 0; i < SZ; ++i) {
+      const f = this.frames[i], k = i*16;
+      this.stencil(f, -h, 0, k);
+      this.stencil(f,  h, 0, k+4);
+      this.stencil(f, 0, -h, k+8);
+      this.stencil(f, 0,  h, k+12);
+    }
+  }
+
+  stencil(f, dx, dy, k, field, probe, offset) {
+    const p = this.point, r = this.rot;
+    sphereWalk(f, dx, dy, p);
+    const x = (p.x+1)*W/2-.5, y = (p.y+1)*W/2-.5;
+    const i = Math.floor(x), j = Math.floor(y), u = x-i, v = y-j;
+    let sx = 0, sy = 0;
+    for (let t = 0; t < 4; ++t) {
+      const id = sphereCell(i+(t&1), j+(t>>1));
+      const w = (t&1 ? u : 1-u) * (t&2 ? v : 1-v);
+      sphereRotation(this.frames[id], f, r);
+      if (field) {
+        const a = field[2*id], b = field[2*id+1];
+        sx += w*(r.c*a - r.s*b);
+        sy += w*(r.s*a + r.c*b);
+      } else {
+        this.cell[k+t] = id;
+        this.weight[k+t] = w;
+        this.cosine[k+t] = w*r.c;
+        this.sine[k+t] = w*r.s;
+      }
+    }
+    if (field) { probe[offset] = sx; probe[offset+1] = sy; }
+  }
+
+  diffuse(h, next, rho, rho2, g, pressure) {
+    const { cell, weight, cosine, sine, rho: near } = this;
+    for (let i = 0, k = 0; i < SZ; ++i) {
+      let x = h[2*i], y = h[2*i+1];
+      for (let a = 0; a < 4; ++a) {
+        let density = 0;
+        for (let j = 0; j < 4; ++j, ++k) {
+          const id = cell[k], c = cosine[k], s = sine[k];
+          const u = h[2*id], v = h[2*id+1];
+          x += c*u - s*v;
+          y += s*u + c*v;
+          density += weight[k] * rho[id];
+        }
+        near[a] = density;
+      }
+      next[2*i] = .938*.2*x;
+      next[2*i+1] = .938*.2*y;
+      const sum = near[0]+near[1]+near[2]+near[3];
+      rho2[i] = .925*.2*(rho[i]+sum);
+      const p = pressure/(1+.15*sum);
+      g[2*i] += p*(near[0]-near[1]);
+      g[2*i+1] += p*(near[2]-near[3]);
+    }
+  }
+
+  advance(p, k, vx, vy, next, dep, rho, density) {
+    const f = this.origin, g = this.endpoint, q = this.point, r = this.rot;
+    sphereWalk(f, vx, vy, q);
+    sphereFrame(q.x, q.y, g);
+    sphereRotation(f, g, r);
+    const u = r.c*vx-r.s*vy, v = r.s*vx+r.c*vy;
+    p[k] = q.x; p[k+1] = q.y; p[k+2] = u; p[k+3] = v;
+    const id = sphereCell((q.x+1)*W/2|0, (q.y+1)*W/2|0);
+    sphereRotation(g, this.frames[id], r);
+    rho[id] += density;
+    next[2*id] += dep*(r.c*u-r.s*v);
+    next[2*id+1] += dep*(r.s*u+r.c*v);
+  }
+}
+
 class World{
  constructor(n=5000,seed=5,start=0){
    this.n=n;this.s=seed;this.p=new F32(n*4);this.tag=new F32(n);
@@ -101,7 +250,8 @@ class World{
    }
  }
  random(){let s=this.s;s^=s<<13;s^=s>>>17;s^=s<<5;this.s=s;return (s>>>0)/4294967296}
- step(net,other=net,mix=0){
+ step(net,other=net,mix=0,spherical=false){
+  const globe = spherical ? (sphereGrid ??= new SphereGrid()) : null;
   const a=net.field, b=other.field,h=this.hist,r=this.next,g=this.field,p=this.p,q=this.probe;
   const weights=net.rule,weights2=other.rule;
   if(!this.w)this.w=new Float64Array(80);
@@ -113,17 +263,21 @@ class World{
     let x=a[j]*(1-mix)+b[j]*mix,y=a[j+1]*(1-mix)+b[j+1]*mix;
     g[j]=gain*(x-y*rot)+h[j]*trails; g[j+1]=gain*(y+x*rot)+h[j+1]*trails;
   }
-  for(let j=0;j<SZ*2;j++){
-    let i=j>>1;
-    r[j]=.938*.2*(h[j]+h[i%W?j-2:j]+h[i%W!==DIM?j+2:j]+h[i>=W?j-2*W:j]+h[i<SZ-W?j+2*W:j]);
-  }
   const rho=this.rho,rho2=this.rho2;
-  if(this.pressure){
-    for(let i=0;i<SZ;i++){
-      const left=rho[i%W?i-1:i],right=rho[i%W!==DIM?i+1:i],up=rho[i>=W?i-W:i],down=rho[i<SZ-W?i+W:i];
-      rho2[i]=.925*.2*(rho[i]+left+right+up+down);
-      let p=this.pressure/(1+.15*(left+right+up+down));
-      g[2*i]+=p*(left-right);g[2*i+1]+=p*(up-down);
+  if(globe){
+    globe.diffuse(h,r,rho,rho2,g,this.pressure);
+  }else{
+    for(let j=0;j<SZ*2;j++){
+      let i=j>>1;
+      r[j]=.938*.2*(h[j]+h[i%W?j-2:j]+h[i%W!==DIM?j+2:j]+h[i>=W?j-2*W:j]+h[i<SZ-W?j+2*W:j]);
+    }
+    if(this.pressure){
+      for(let i=0;i<SZ;i++){
+        const left=rho[i%W?i-1:i],right=rho[i%W!==DIM?i+1:i],up=rho[i>=W?i-W:i],down=rho[i<SZ-W?i+W:i];
+        rho2[i]=.925*.2*(rho[i]+left+right+up+down);
+        let p=this.pressure/(1+.15*(left+right+up+down));
+        g[2*i]+=p*(left-right);g[2*i+1]+=p*(up-down);
+      }
     }
   }
   let dep=.062*11*5000/this.n;
@@ -134,8 +288,14 @@ class World{
     let fx=vx/mag,fy=vy/mag;
     let senseDist=this.distance+(this.random()*2-1)*this.jitter, ang=this.angle;
     let u=Math.cos(ang)*senseDist,v=Math.sin(ang)*senseDist;
-    read(g,x+u*fx+v*fy,y+u*fy-v*fx,q,0);
-    read(g,x+u*fx-v*fy,y+u*fy+v*fx,q,2);
+    if(globe){
+      const origin = sphereFrame(x,y,globe.origin);
+      globe.stencil(origin,u*fx+v*fy,u*fy-v*fx,0,g,q,0);
+      globe.stencil(origin,u*fx-v*fy,u*fy+v*fx,0,g,q,2);
+    }else{
+      read(g,x+u*fx+v*fy,y+u*fy-v*fx,q,0);
+      read(g,x+u*fx-v*fy,y+u*fy+v*fx,q,2);
+    }
     let l0=q[0]*fx+q[1]*fy,l1=q[0]*fy-q[1]*fx,r0=q[2]*fx+q[3]*fy,r1=q[2]*fy-q[3]*fx;
     let ax=0,ay=0;
     // Strafe gain is zero. Force and its mirror use Fluoddity's original centers.
@@ -149,6 +309,10 @@ class World{
     let f=this.force*(1+this.spread*(this.tag[i]*2-1));
     vx=this.drag*vx+f*(ax*fx+ay*fy);
     vy=this.drag*vy+f*(ax*fy-ay*fx);
+    if(globe){
+      globe.advance(p,k,vx,vy,r,dep,rho2,this.pressure ? .075*5000/this.n : 0);
+      continue;
+    }
     x+=vx;y+=vy;
     if(x>1){x=2-x;vx=-vx}else if(x< -1){x=-2-x;vx=-vx}
     if(y>1){y=2-y;vy=-vy}else if(y< -1){y=-2-y;vy=-vy}
@@ -176,7 +340,7 @@ export function createPhysics(key) {
     pending = next === to.key ? null : network(next);
   }
 
-  function advance() {
+  function advance(spherical) {
     if (pending && bake(pending, 6).filled === SZ) {
       // An interrupted blend starts from the actual in-flight field and rule.
       const t = amount();
@@ -193,7 +357,7 @@ export function createPhysics(key) {
     world.gain = 1 - .58*release;
     world.trails = settings.trails + .18*release;
     world.pressure = settings.pressure + .38*release;
-    world.step(from, to, m);
+    world.step(from, to, m, spherical);
     if (++elapsed === DURATION) from = to;
   }
 
@@ -214,9 +378,9 @@ export function createPhysics(key) {
       elapsed = DURATION;
       world = new World(COUNT,28415 + (++run)*527);
     },
-    step(count) {
+    step(count, spherical=false) {
       const n = Math.max(0, count | 0);
-      for (let t = 0; t < n; ++t) advance();
+      for (let t = 0; t < n; ++t) advance(spherical);
     },
   };
 }

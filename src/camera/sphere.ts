@@ -1,6 +1,22 @@
-/** A session-only camera. Never changes a project, brush, or the planar view. */
+export type Surface = 'sphere' | 'torus';
+
+/** Session-only surface mode. The flat camera and saved settings stay intact. */
 export class SphereOrbit {
   enabled = false;
+  surface: Surface = 'sphere';
+
+  get spherical(): boolean { return this.enabled && this.surface === 'sphere'; }
+  get toroidal(): boolean { return this.enabled && this.surface === 'torus'; }
+
+  toggle(surface: Surface): void {
+    if (this.surface !== surface) {
+      this.surface = surface;
+      this.reset();
+      this.enabled = true;
+    } else {
+      this.enabled = !this.enabled;
+    }
+  }
   yaw = 0;
   pitch = 0.18;
   zoom = 1;
@@ -9,7 +25,7 @@ export class SphereOrbit {
 
   reset(): void {
     this.yaw = 0;
-    this.pitch = 0.18;
+    this.pitch = this.surface === 'torus' ? -0.88 : 0.18;
     this.zoom = 1;
     this.spinning = true;
   }

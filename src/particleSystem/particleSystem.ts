@@ -190,6 +190,7 @@ export class ParticleSystem {
    */
   coast = 0;
   pathCircle = 0;
+  spherical = false;
 
   /**
    * The reset sentinel. Zero is watched by all three shaders -- see `reset()`.
@@ -951,7 +952,7 @@ export class ParticleSystem {
 
   /** Index into the pre-built texture groups for the current state. */
   private textureGroupIndex(): readonly [number, number] {
-    const wrap = this.world.boundaryConditions === BC.WRAP ? 1 : 0;
+    const wrap = !this.spherical && this.world.boundaryConditions === BC.WRAP ? 1 : 0;
     return [wrap, this.frontIsA ? 0 : 1];
   }
 
@@ -1018,7 +1019,7 @@ export class ParticleSystem {
    * buffer they index.
    */
   private worldConfig() {
-    return { ...forUpload(this.world, this.sqrtWorldSize, this.slotCount), coast: this.coast, pathCircle: this.pathCircle };
+    return { ...forUpload(this.world, this.sqrtWorldSize, this.slotCount), coast: this.coast, pathCircle: this.pathCircle, spherical: this.spherical };
   }
 
   /**

@@ -29,6 +29,8 @@
 // ============================================================================
 
 #include "common.wgsl"
+#include "surface.wgsl"
+#include "surfaceTrail.wgsl"
 
 struct CanvasUniforms {
     world : WorldData,
@@ -121,6 +123,22 @@ fn get_can(p: vec2f) -> vec4f {
 // Weighted 5-tap cross: centre weight K, four neighbours weight 1.
 fn get_blur(pos: vec2f, diffusion_constant: f32) -> vec4f {
     let imsz = textureDimensions(canvas_texture, 0);
+    if (u.world.bounds.w > 0.5) {
+        // Equal-area cells. Diffuse along four orthogonal geodesic steps,
+        // transporting each vector back to the centre before averaging.
+        let res = vec2f(imsz);
+        let n = sphere_decode(pos);
+        let angle = 2.0 / (sqrt(res.x * res.y) * SPHERE_RADIUS);
+        let cs = sphere_cs(angle);
+        let centre = n * cs.x;
+        let step = sphere_basis(n) * cs.y;
+        var total = textureLoad(canvas_texture, vec2i(pos * res), 0).xy * diffusion_constant;
+        for (var j = 0u; j < 4u; j++) {
+            let offset = select(step[0], step[1], j >= 2u) * select(-1.0, 1.0, (j & 1u) == 0u);
+            total += sphere_trail_at(n, centre + offset, res);
+        }
+        return vec4f(total / (4.0 + diffusion_constant), 0.0, 0.0);
+    }
     let off = vec3f(1.0 / vec2f(imsz), 0.0);
     let np = pos + off.zy;
     let sp = pos - off.zy;

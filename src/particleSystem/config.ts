@@ -355,6 +355,8 @@ export interface WorldConfig extends WorldSettings {
   readonly coast?: number;
   /** Runtime-only center fence radius envelope, see Evolver.pathCircle. */
   readonly pathCircle?: number;
+  /** Runtime-only geometry. Flat and Torus share the standard integrator. */
+  readonly spherical?: boolean;
 }
 
 /** `WorldSettings` -> `WorldConfig`, joining the runtime sizing. */

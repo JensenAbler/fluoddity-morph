@@ -1,8 +1,7 @@
 import { GLOBE_RADIUS, type SphereOrbit } from '../camera/sphere.ts';
 
-/** The globe has overlapping sheets. Orbit instead of sending ambiguous
- * coordinates to the flat pick, paint and shove tools. Only canvas gestures
- * are captured, so menu items and immersive controls work normally. */
+/** Projected surfaces have front and back intersections. Reserve canvas
+ * input for orbiting and leave menu and immersive controls available. */
 export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit): void {
   const pointers = new Map<number, PointerEvent>();
   let origin: PointerEvent | null = null;

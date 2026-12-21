@@ -169,10 +169,11 @@ export function packWorldConfig(world: WorldConfig): ArrayBuffer {
   f32[WORLD_LANE.trail + 2] = world.sqrtWorldSize;
   i32[WORLD_LANE.trail + 3] = world.configCount; // read by world_config_count()
 
-  // bounds: boundary_conditions(i), yzw reserved (left zero by the allocation)
+  // bounds: saved boundary mode, coast, circle fence, intrinsic sphere
   i32[WORLD_LANE.bounds + 0] = world.boundaryConditions; // world_boundary_conditions()
   f32[WORLD_LANE.bounds + 1] = world.coast ?? 0; // world_coast()
   f32[WORLD_LANE.bounds + 2] = world.pathCircle ?? 0; // world_path_circle()
+  f32[WORLD_LANE.bounds + 3] = world.spherical ? 1 : 0;
 
   return buffer;
 }

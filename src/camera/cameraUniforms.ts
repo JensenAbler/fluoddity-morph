@@ -154,7 +154,8 @@ export function writeView(f32: Float32Array, view: CameraView): void {
     f32[4] = Math.sin(orbit.yaw);
     f32[5] = Math.cos(orbit.yaw);
     f32[6] = Math.sin(orbit.pitch);
-    f32[7] = GLOBE_RADIUS * orbit.zoom;
+    // The sign selects a surface without changing the packed buffer size.
+    f32[7] = (orbit.toroidal ? -1 : 1) * GLOBE_RADIUS * orbit.zoom;
   }
 }
 

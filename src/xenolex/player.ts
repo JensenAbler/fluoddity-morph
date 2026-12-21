@@ -100,7 +100,7 @@ export class LetterPlayer {
       system.runFrame(encoder);
       return;
     }
-    g.step(steps);
+    g.step(steps, system.spherical);
     // Entity layout in common.wgsl. The training grids use a downward Y axis.
     // Signal encodes velocity and a stable highlight for the Studio color wheel.
     const v = this.upload, p = g.p, tag = g.tag, ramp = g.ramp;

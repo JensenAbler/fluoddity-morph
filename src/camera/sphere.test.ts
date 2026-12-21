@@ -55,3 +55,35 @@ test('particles, trail map, display and capture use one projection block', () =>
   sphere.enabled = false;
   assert.deepEqual(pose(packCamBrushUniforms(v,0)),flat);
 });
+
+test('surface switch changes the physics selector and keeps all camera passes in sync', () => {
+  const state = new CameraState({ pan: [-0.15, 0.4], zoom: 1.2 });
+  const sphere = state.sphere;
+  const view: CameraView = {
+    canvasSize: [1024, 1024], windowSize: [390, 844],
+    pan: state.pan, zoom: state.zoom, sphere,
+  };
+  const radius = (b: ArrayBuffer) => new Float32Array(b)[7];
+  const check = (sign: number) => {
+    assert.equal(sphere.spherical, sign > 0);
+    assert.equal(sphere.toroidal, sign < 0);
+    const expected = Math.fround(sign * GLOBE_RADIUS);
+    assert.equal(radius(packCameraViewUniforms(view)), expected);
+    assert.equal(radius(packCamBrushUniforms(view, 0)), expected);
+    assert.equal(radius(packFrameAssemblyUniforms(view, DEFAULT_PREFERENCES, true, NO_OVERLAYS)), expected);
+  };
+  check(0);
+  sphere.toggle('torus');
+  check(-1);
+  const tilt = sphere.pitch;
+  sphere.turn(1, 0.5);
+  state.reset();
+  assert.equal(sphere.pitch, tilt);
+  check(-1);
+  sphere.toggle('sphere');
+  check(1);
+  sphere.toggle('sphere');
+  check(0);
+  assert.deepEqual(state.pan, [-0.15, 0.4]);
+  assert.equal(state.zoom, 1.2);
+});

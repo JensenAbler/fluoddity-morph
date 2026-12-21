@@ -19,6 +19,7 @@
 // other two would be legal either way; using one form throughout means nobody
 // has to work out which is which, and no mips exist so level 0 is identical.
 #include "common.wgsl"
+#include "torus.wgsl"
 #include "fullscreenQuad.wgsl"
 
 struct FrameAssemblyUniforms {
@@ -480,6 +481,11 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
         let rim = 0.17 * exp(-edge / max(pixel, 0.0022)) + 0.045 * exp(-edge * 30.0);
         let haze = inside_globe * (0.012 + 0.055 * pow(1.0 - z, 3.0) + 0.012 * side);
         color += tint * (haze + rim * (0.53 + side)) * min(1.0, u.tone.y);
+    } else if (u.camera.w < 0.0) {
+        let window_size = u.canvas_res.zw;
+        let diameter = max(1.0, min(window_size.x, window_size.y) * -u.camera.w);
+        let p = (uv * 2.0 - 1.0) * window_size / diameter;
+        color += torus_shell(p, u.camera, 2.0 / diameter) * min(1.0, u.tone.y);
     }
     if (u.crop.z > 0.0) {
         let from_center = abs(in.uv - vec2f(0.5));

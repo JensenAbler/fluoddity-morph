@@ -235,6 +235,11 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
         let scale = globe_scale(u.canvas_res.zw, u.camera.w);
         out.clip = vec4f((n.xy + offset * 0.90) * scale, 0.0, 1.0);
         out.light = globe_light(n.z);
+    } else if (u.camera.w < 0.0) {
+        let t = torus_position(world_to_uv(entity_pos, u.canvas_res.xy), u.camera);
+        let scale = globe_scale(u.canvas_res.zw, -u.camera.w);
+        out.clip = vec4f((t.xy + offset * 0.90) * scale, 0.0, 1.0);
+        out.light = t.w;
     } else {
         out.clip = vec4f(
             world_to_screen_ndc(vertex_pos, u.canvas_res.xy, u.canvas_res.zw,

@@ -299,7 +299,8 @@ async function start(): Promise<void> {
   // mode already where `?trailmap` wanted it -- so no redundant row is offered
   // and the prompt stays honest. See `describeChanges`.
   const cameraState = orchestrator.cameraState;
-  cameraState.sphere.enabled = params.has('sphere') && params.get('sphere') !== '0';
+  if (params.has('torus') && params.get('torus') !== '0') cameraState.sphere.toggle('torus');
+  else if (params.has('sphere') && params.get('sphere') !== '0') cameraState.sphere.toggle('sphere');
   bindSphere(canvas, cameraState.sphere);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
@@ -1120,7 +1121,7 @@ async function start(): Promise<void> {
 
     const tOrchestrator = performance.now();
     orchestrator.frame(frameInput);
-    // In immersive mode only the globe accepts canvas gestures.
+    // In immersive mode only the two surface views accept canvas gestures.
     canvas.toggleAttribute('data-sphere', cameraState.sphere.enabled);
     orchestratorMs += (performance.now() - tOrchestrator - orchestratorMs) * 0.1;
 
