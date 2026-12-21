@@ -14,6 +14,7 @@
  */
 
 import { type Project, withConfigs } from '../project/project.ts';
+import { readLetter } from '../xenolex/catalog.ts';
 import type { SavedConfig } from '../config/persistence.ts';
 
 /**
@@ -73,5 +74,5 @@ export function loadSavedInto(
   name: string,
   saved: SavedConfig,
 ): Project {
-  return withConfigs(project, saved.configs, { name, world: saved.world });
+  return withConfigs(project, saved.configs, { name, world: saved.world, xenolex: readLetter(saved.notes) });
 }

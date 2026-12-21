@@ -39,6 +39,7 @@
  *   - Camera. Saved alongside a project, but not part of one.
  */
 
+import type { Letter } from '../xenolex/catalog.ts';
 import {
   type SimulationConfig,
   type WorldSettings,
@@ -58,6 +59,7 @@ export const UNTITLED = 'Untitled';
  * `__post_init__` enforces them on the desktop.
  */
 export interface Project {
+  readonly xenolex?: Letter;
   readonly configs: readonly SimulationConfig[];
   readonly world: WorldSettings;
   readonly name: string;
@@ -76,6 +78,7 @@ export interface Project {
  * project with none is a bug upstream.
  */
 export function makeProject(init: {
+  readonly xenolex?: Letter;
   readonly configs: readonly SimulationConfig[];
   readonly world?: WorldSettings;
   readonly name?: string;
@@ -89,6 +92,7 @@ export function makeProject(init: {
     Math.min(init.selected ?? 0, init.configs.length - 1),
   );
   return Object.freeze({
+    ...(init.xenolex && init.configs.length === 1 ? { xenolex: init.xenolex } : {}),
     configs: init.configs,
     world: init.world ?? makeWorldSettings(),
     name: init.name ?? UNTITLED,
@@ -138,10 +142,11 @@ export function configCount(project: Project): number {
 export function withConfigs(
   project: Project,
   configs: readonly SimulationConfig[],
-  opts: { readonly name?: string; readonly world?: WorldSettings } = {},
+  opts: { readonly name?: string; readonly world?: WorldSettings; readonly xenolex?: Letter } = {},
 ): Project {
   return makeProject({
     configs,
+    xenolex: opts.xenolex,
     world: opts.world ?? project.world,
     name: opts.name ?? project.name,
     selected: project.selected,
@@ -171,7 +176,9 @@ export function edited<K extends keyof SimulationConfig>(
   if (!(field in target)) return project;
   const configs = project.configs.slice();
   configs[index] = { ...target, [field]: value };
-  return makeProject({ ...project, configs });
+  // A new rule or edited dynamics are a regular Studio experiment.
+  const appearance = field === 'colorByCohort' || field === 'colorSensitivity' || field === 'colorOffset';
+  return makeProject({ ...project, configs, xenolex: appearance ? project.xenolex : undefined });
 }
 
 export function editSelected<K extends keyof SimulationConfig>(
@@ -293,7 +300,7 @@ export function editWorld<K extends keyof WorldSettings>(
   value: WorldSettings[K],
 ): Project {
   if (!(field in project.world)) return project;
-  return makeProject({ ...project, world: { ...project.world, [field]: value } });
+  return makeProject({ ...project, xenolex: undefined, world: { ...project.world, [field]: value } });
 }
 
 // NO SLOT MUTATORS HERE, deliberately. Growing and shrinking the buffer went

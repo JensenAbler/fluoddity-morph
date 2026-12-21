@@ -82,6 +82,8 @@ import { ProjectArchive, openArchiveStore } from '../archive/archive.ts';
 import { clearArchive, openArchiveDb } from '../archive/archiveDb.ts';
 import { type ArchiveDocument, buildArchiveDocument } from '../archive/export.ts';
 import type { ArchiveTag } from '../archive/delta.ts';
+import { LetterPlayer } from '../xenolex/player.ts';
+import { readLetter, letterNotes, XENOLEX } from '../xenolex/catalog.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import { afterTimedSubmit, beginTimedFrame, resolveTimedFrame } from '../gpu/passTimer.ts';
 // TYPE-ONLY. `recorder.ts` reaches mediabunny through a dynamic `import()`, and
@@ -343,6 +345,7 @@ export class Orchestrator implements CommandBus {
   private readonly camera: Camera;
   private readonly assembler: Assembler;
   private system: ParticleSystem;
+  private readonly letters: LetterPlayer;
   /**
    * The painted field. Paired with `system`: both are sized from the canvas, so
    * `rebuildSystem` replaces the two together and destroys the two together.
@@ -739,9 +742,11 @@ export class Orchestrator implements CommandBus {
     this.camera = opts.camera;
     this.assembler = opts.assembler;
     this.system = opts.system;
+    this.letters = new LetterPlayer(opts.device, msg => this.notify(msg));
     this.strafeField = opts.strafeField;
     this.prefs = opts.prefs;
     this.project = opts.project;
+    this.letters.select(this.project);
     this.store = opts.store;
     this.catalog = opts.catalog;
     this.presetName = opts.presetName;
@@ -856,6 +861,7 @@ export class Orchestrator implements CommandBus {
     const project = makeProject({
       // Every config in the file, not just slot 0: a save can hold several.
       configs: loaded.configs,
+      xenolex: readLetter(loaded.notes),
       world: loaded.world,
       // `projectName` beats both, because it is the most explicit request:
       // someone typing `?name=` has said what to call THIS load, whether the
@@ -895,7 +901,7 @@ export class Orchestrator implements CommandBus {
     void orchestrator
       .initPool()
       .then(() => {
-        if (opts.autoEvolve === true) orchestrator.dispatch({ kind: 'evolveStart' });
+        if (opts.autoEvolve === true && !orchestrator.project.xenolex && !orchestrator.configBusy) orchestrator.dispatch({ kind: 'evolveStart' });
       })
       .catch((err: unknown) => console.warn('The attractor pool did not load:', err));
     // No camera is applied from the startup preset -- the view starts where the
@@ -1105,6 +1111,8 @@ export class Orchestrator implements CommandBus {
     // MOTION BLUR PUTS THE RENDER INSIDE THE PHYSICS LOOP. A displayed frame is
     // the average of `samples` renders taken `stride` sub-steps apart, so the
     // camera must see the simulation mid-advance rather than only at the end.
+    const letterSystem = this.letters.system;
+    const visible = letterSystem ?? this.system;
     const { steps, schedule, settling } = this.frameSchedule();
     this.system.physicsSteps = steps;
     // COASTING (Nov 16): a particle whose push vanishes glides to rest instead
@@ -1117,11 +1125,12 @@ export class Orchestrator implements CommandBus {
     const config = selectedConfig(this.project);
     this.cohortFade = heldCohortFade(this.cohortFade, this.evolver.running, this.evolver.cohortColorMix);
     const frameState = {
-      canvas: this.system.currentCanvasTexture(),
-      canvasSize: this.system.canvasSize,
+      canvas: visible.currentCanvasTexture(),
+      canvasSize: visible.canvasSize,
       windowSize,
-      entities: this.system.entityBufferForRendering(),
-      entityCount: this.system.entityCount,
+      entities: visible.entityBufferForRendering(),
+      particlesOnly: this.letters.isGuided,
+      entityCount: letterSystem ? this.letters.entityCount : visible.entityCount,
       // THE APPEARANCE TABLE, every entry the same -- see `appearanceTable`.
       //
       // The camera reads it per particle by `config_index`, which is what makes
@@ -1179,7 +1188,7 @@ export class Orchestrator implements CommandBus {
     // paused frame could ever hold its settled still.
     const fieldEdited = this.pendingStroke !== null || this.clearFieldPending.size > 0;
     const holdingSettled =
-      this.paused &&
+      !letterSystem && this.paused &&
       !settling &&
       !fieldEdited &&
       settledViewMatches(this.settledView, currentView) &&
@@ -1273,7 +1282,12 @@ export class Orchestrator implements CommandBus {
       drawSize: this.prefs.drawSize,
     });
 
-    if (holdingSettled) {
+    if (letterSystem) {
+      this.letters.advance(encoder, frameDt, this.paused);
+      this.camera.render(encoder, { ...frameState, canvas: visible.currentCanvasTexture() });
+      this.pauseSettlePending = false;
+      this.settledView = null;
+    } else if (holdingSettled) {
       // NOTHING IS RECORDED AT ALL -- no clear, no render. The accumulator
       // already holds the settled still from an earlier frame, and re-rendering
       // is not merely wasteful but impossible: the physics it depicts was
@@ -1327,7 +1341,7 @@ export class Orchestrator implements CommandBus {
     // second, so the evolver and the log know when the run has gone still.
     this.temperatureProbe ??= new TemperatureProbe(this.device);
     if (!this.paused && this.probesEnabled) {
-      this.temperatureProbe.record(encoder, this.system.entityBufferForSand(), performance.now());
+      if (!letterSystem) this.temperatureProbe.record(encoder, this.system.entityBufferForSand(), performance.now());
     }
 
     // AFTER the loop, not before: the camera binds its own targets for every
@@ -1337,13 +1351,13 @@ export class Orchestrator implements CommandBus {
       this.camera.result(),
       this.surface.context.getCurrentTexture().createView(),
       {
-        canvasSize: this.system.canvasSize,
+        canvasSize: visible.canvasSize,
         windowSize,
         pan: this.camera.state.pan,
         zoom: this.camera.state.zoom,
       },
       this.prefs,
-      this.overlayState(),
+      letterSystem ? NO_OVERLAYS : this.overlayState(),
     );
     // THE PICTURE, exactly as presented this frame (pictureProbe.ts).
     if (!this.paused && this.probesEnabled) {
@@ -1430,7 +1444,7 @@ export class Orchestrator implements CommandBus {
         this.camera.result(),
         capture.context.getCurrentTexture().createView(),
         {
-          canvasSize: this.system.canvasSize,
+          canvasSize: visible.canvasSize,
           // THE WINDOW'S, deliberately. See the note above.
           windowSize,
           pan: this.camera.state.pan,
@@ -1571,6 +1585,7 @@ export class Orchestrator implements CommandBus {
     schedule: ReturnType<typeof blurSchedule>;
     settling: boolean;
   } {
+    if (this.letters.system) return { steps: 1, schedule: { samples: 1, stride: 1 }, settling: false };
     const recording = this.recorder;
     const steps =
       recording !== null
@@ -2355,6 +2370,7 @@ export class Orchestrator implements CommandBus {
     for (const save of saves) {
       try {
         const parsed = fromDocument(save.document, save.name);
+        if (readLetter(parsed.notes)) continue;
         const project = makeProject({ configs: parsed.configs, world: parsed.world, name: save.name });
         const likes = SEED_LIKES[save.name.toLowerCase().replace(/[-_]+/g, ' ').trim()] ?? 1;
         seeds.push({ name: save.name, likes, project: await this.bakeAttractor(project) });
@@ -2375,7 +2391,7 @@ export class Orchestrator implements CommandBus {
       const { categories } = this.store.catalog();
       const rank = (c: string): number => (c === HOME_CATEGORY ? 0 : c === ARCHIVE_CATEGORY ? 2 : 1);
       const order = Object.keys(categories)
-        .filter((c) => c !== CUSTOM_CATEGORY)
+        .filter((c) => c !== CUSTOM_CATEGORY && c !== XENOLEX)
         .sort((a, b) => rank(a) - rank(b));
       for (const category of order) {
         for (const name of categories[category] ?? []) {
@@ -2602,7 +2618,9 @@ export class Orchestrator implements CommandBus {
       this.cohortFade = 0;
     }
 
+    if (this.project.xenolex && !project.xenolex) this.system.reset();
     this.project = project;
+    this.letters.select(project);
     this.applyPhysics(project);
 
     if (selectedConfig(project).cohorts !== cohortsBefore) this.clearHighlight();
@@ -2949,6 +2967,7 @@ export class Orchestrator implements CommandBus {
         // its initial conditions without touching the config -- so it is
         // recorded as an EVENT rather than as a state. See `CommandVisit`.
         this.archive.recordCommand('reset', 'reset simulation');
+        this.letters.reset();
         this.system.reset();
         return;
 
@@ -3566,6 +3585,7 @@ export class Orchestrator implements CommandBus {
         void this.bakeAttractor(from)
           .catch(() => from)
           .then((baked) => {
+            if (this.project !== from && this.project.xenolex) return;
             if (!this.evolver.start(baked)) return;
             this.notify(`Evolving -- becoming ${this.evolver.view().focusName}`);
             this.telemetry.event('evolveStart', { settings: { ...this.evolver.settings } });
@@ -3833,6 +3853,8 @@ export class Orchestrator implements CommandBus {
     // preview restarted, which is exactly the case that must NOT reset again.
     const previewed = this.previewOrigins.size > 0;
     this.setProject(loadSavedInto(this.project, entry.name, saved));
+    // The first seconds are the Wild letter. Show them again after committing a preview.
+    if (this.project.xenolex?.mode === 'Wild') this.letters.reset();
     // Announced AND recorded together, so the toast shown now and the toast
     // shown when this is undone describe one act. See `notifyBehavior`.
     this.notifyBehavior(before, { kind: 'loadPreset', name: entry.name });
@@ -3998,7 +4020,7 @@ export class Orchestrator implements CommandBus {
       return;
     }
 
-    const document = toDocument(this.project.configs, this.project.world);
+    const document = this.projectDocument();
     this.configBusy = `Saving ${safe}…`;
     void this.store
       .write(CUSTOM_CATEGORY, safe, document)
@@ -4243,7 +4265,7 @@ export class Orchestrator implements CommandBus {
   status(): Status {
     const cam = this.camera.state;
     const windowSize = this.surface.size();
-    const canvasSize = this.system.canvasSize;
+    const canvasSize = this.canvasDimensions;
     return {
       // Through the full inverse chain, so the readout accounts for pan, zoom
       // and letterboxing -- it is the world point actually under the cursor,
@@ -4264,8 +4286,8 @@ export class Orchestrator implements CommandBus {
       mouseMode: this.mouseMode,
       paused: this.paused,
       preset: this.presetName,
-      entityCount: this.system.entityCount,
-      frameCount: this.system.frameCount,
+      entityCount: this.letters.system ? this.letters.entityCount : this.system.entityCount,
+      frameCount: this.letters.system ? this.letters.frameCount : this.system.frameCount,
       // NOT inside `settingsSources()`: the mutation overlay reads this and
       // refreshes while the panel is shut, where that payload is empty. An
       // `.every()` over 80 floats is nothing next to the deep copy the
@@ -4354,7 +4376,7 @@ export class Orchestrator implements CommandBus {
    * not a property of what you built.
    */
   projectDocument(): unknown {
-    return toDocument(this.project.configs, this.project.world);
+    return toDocument(this.project.configs, this.project.world, letterNotes(this.project.xenolex));
   }
 
   /** Every user save, unparsed. See `CommandBus.savedDocuments`. */
@@ -4497,9 +4519,9 @@ export class Orchestrator implements CommandBus {
     return {
       preset: this.presetName,
       camMode: this.camera.state.mode,
-      frameCount: this.system.frameCount,
-      entityCount: this.system.entityCount,
-      canvasSize: this.system.canvasSize,
+      frameCount: this.letters.system ? this.letters.frameCount : this.system.frameCount,
+      entityCount: this.letters.system ? this.letters.entityCount : this.system.entityCount,
+      canvasSize: this.canvasDimensions,
       physicsSteps: this.system.physicsSteps,
       motionBlurSamples: this.prefs.motionBlurSamples,
       paused: this.paused,
@@ -4597,7 +4619,7 @@ export class Orchestrator implements CommandBus {
    * copy of a number that is right here.
    */
   get canvasDimensions(): readonly [number, number] {
-    return this.system.canvasSize;
+    return (this.letters.system ?? this.system).canvasSize;
   }
 
   /** Current preferences, for the panel to render. Immutable. */

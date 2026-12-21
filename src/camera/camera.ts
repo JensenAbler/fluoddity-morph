@@ -71,6 +71,8 @@ export interface CameraFrame {
   readonly windowSize: readonly [number, number];
   /** The entity buffer, for PARTICLES mode. Never held between frames. */
   readonly entities: GPUBuffer;
+  /** Guided solves particles on the CPU and has no GPU trail-map texture. */
+  readonly particlesOnly?: boolean;
   readonly entityCount: number;
   /**
    * WHICH COLOUR MODE, as the integer `camBrush.wgsl` switches on.
@@ -583,7 +585,7 @@ export class Camera {
     const hdr = this.targets.hdr;
     if (hdr === null) return;
 
-    if (this.state.mode === 'particles') {
+    if (frame.particlesOnly || this.state.mode === 'particles') {
       this.renderParticles(encoder, hdr, frame);
     } else {
       this.renderTrail(encoder, hdr, frame);

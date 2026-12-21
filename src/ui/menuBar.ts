@@ -52,6 +52,8 @@ import type { Command, Status } from '../orchestrator/commands.ts';
 import { MOUSE_MODES } from '../orchestrator/commands.ts';
 import { ARCHIVE_CATEGORY, CORE_CATEGORY, CUSTOM_CATEGORY } from '../config/configStore.ts';
 import { localHotkeyLabel } from './hotkeys.ts';
+import { XENOLEX } from '../xenolex/catalog.ts';
+import { xenolexFolder } from '../xenolex/folder.ts';
 import { HOME_CATEGORY } from '../evolve/seedPool.ts';
 import { PreviewSession } from './previewSession.ts';
 import { Tooltip } from './tooltip.ts';
@@ -1120,7 +1122,7 @@ export class MenuBar {
     // the fold and an import looked like it had done nothing. Only the MENU is
     // reordered; the catalog, the LEFT/RIGHT cycle and name lookup keep
     // upstream's order.
-    const first = (c: string): number => (c === CUSTOM_CATEGORY ? 2 : c === HOME_CATEGORY ? 1 : 0);
+    const first = (c: string): number => (c === CUSTOM_CATEGORY ? 3 : c === XENOLEX ? 2 : c === HOME_CATEGORY ? 1 : 0);
     const categories = Object.entries(status.configCategories).sort(
       ([a], [b]) => first(b) - first(a),
     );
@@ -1129,52 +1131,11 @@ export class MenuBar {
       return;
     }
 
-    // NOTHING IS COLLAPSED BY DEFAULT. An earlier version folded any category
-    // that would overflow the screen, which solved the wrong problem: the menu
-    // now SCROLLS (see `addSubmenu`), so a long list is browsable as it stands
-    // and there is nothing to rescue the user from. Folding is a convenience
-    // they reach for, not a state they should have to undo to see their presets.
-
     for (const [category, names] of categories) {
-      // COLLAPSIBLE, because "Core" is now 175 rows. The header was already a
-      // separate element, so this is a click handler and a display toggle
-      // rather than a restructuring.
-      const header = document.createElement('div');
-      header.style.cssText =
-        'padding:4px 12px;font-size:10px;opacity:0.5;text-transform:uppercase;' +
-        'letter-spacing:0.5px;cursor:pointer;user-select:none;';
-      this.loadBody.append(header);
-
-      // The rows this header governs, collected so the toggle can hide them
-      // without needing a wrapper element -- a wrapper would nest the rows one
-      // level deeper than `browserRow` expects and change how hover reads.
-      const rows: HTMLElement[] = [];
-      const applyCollapsed = () => {
-        const collapsed = this.collapsedCategories.has(category);
-        // `▸`/`▾` rather than a rotated glyph: the arrow IS the affordance, and
-        // it has to read at 10px where a CSS transform on a triangle does not.
-        header.textContent = `${collapsed ? '▸' : '▾'} ${category} (${names.length})`;
-        for (const row of rows) row.style.display = collapsed ? 'none' : '';
-      };
-      header.addEventListener('click', () => {
-        if (this.collapsedCategories.has(category)) {
-          this.collapsedCategories.delete(category);
-        } else {
-          this.collapsedCategories.add(category);
-          // A collapsed category cannot keep a hover preview alive: the row the
-          // cursor was on is about to be `display:none`, which fires no
-          // `mouseleave`, so the snapshot would never be restored and the
-          // previewed config would stick.
-          this.loadPreview.restoreNow();
-          this.hoveredConfig = null;
-        }
-        applyCollapsed();
-      });
-
-      for (const name of names) {
+      const makeRow = (name: string, label = name): HTMLElement => {
         const row: ConfigRow = { category, name };
         const element = this.browserRow(
-          name,
+          label,
           () => {
             // =============================================================
             // TOUCH: A TAP PREVIEWS. CLOSING THE MENU COMMITS.
@@ -1237,7 +1198,7 @@ export class MenuBar {
           // ARCHIVE IS SHIPPED TOO -- its entries come from the manifest exactly
           // like Core's, so `remove` throws for them for the same reason and the
           // X was the same lie there.
-          category === CORE_CATEGORY || category === ARCHIVE_CATEGORY
+          category === XENOLEX || category === CORE_CATEGORY || category === ARCHIVE_CATEGORY
             ? null
             : () => {
                 // Deleting the previewed config must not leave it applied.
@@ -1255,6 +1216,50 @@ export class MenuBar {
             else if (this.hoveredConfig === row) this.hoveredConfig = null;
           },
         );
+        element.dataset['row'] = name;
+        return element;
+      };
+      if (category === XENOLEX) {
+        this.loadBody.append(xenolexFolder(names, makeRow, this.mobile));
+        continue;
+      }
+      // COLLAPSIBLE, because "Core" is now 175 rows. The header was already a
+      // separate element, so this is a click handler and a display toggle
+      // rather than a restructuring.
+      const header = document.createElement('div');
+      header.style.cssText =
+        'padding:4px 12px;font-size:10px;opacity:0.5;text-transform:uppercase;' +
+        'letter-spacing:0.5px;cursor:pointer;user-select:none;';
+      this.loadBody.append(header);
+
+      // The rows this header governs, collected so the toggle can hide them
+      // without needing a wrapper element -- a wrapper would nest the rows one
+      // level deeper than `browserRow` expects and change how hover reads.
+      const rows: HTMLElement[] = [];
+      const applyCollapsed = () => {
+        const collapsed = this.collapsedCategories.has(category);
+        // `▸`/`▾` rather than a rotated glyph: the arrow IS the affordance, and
+        // it has to read at 10px where a CSS transform on a triangle does not.
+        header.textContent = `${collapsed ? '▸' : '▾'} ${category} (${names.length})`;
+        for (const row of rows) row.style.display = collapsed ? 'none' : '';
+      };
+      header.addEventListener('click', () => {
+        if (this.collapsedCategories.has(category)) {
+          this.collapsedCategories.delete(category);
+        } else {
+          this.collapsedCategories.add(category);
+          // A collapsed category cannot keep a hover preview alive: the row the
+          // cursor was on is about to be `display:none`, which fires no
+          // `mouseleave`, so the snapshot would never be restored and the
+          // previewed config would stick.
+          this.loadPreview.restoreNow();
+          this.hoveredConfig = null;
+        }
+        applyCollapsed();
+      });
+
+      for (const name of names) {
+        const element = makeRow(name);
         rows.push(element);
         this.loadBody.append(element);
       }

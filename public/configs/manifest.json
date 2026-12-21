@@ -941,6 +941,415 @@
           "path": "Jensen/Velvet-Flames.json"
         }
       ]
+    },
+    {
+      "name": "Xenolex",
+      "entries": [
+        {
+          "name": "Guided - Abrahadabra A",
+          "path": "Xenolex/Guided - Abrahadabra A.json"
+        },
+        {
+          "name": "Guided - Abrahadabra B",
+          "path": "Xenolex/Guided - Abrahadabra B.json"
+        },
+        {
+          "name": "Guided - Abrahadabra C",
+          "path": "Xenolex/Guided - Abrahadabra C.json"
+        },
+        {
+          "name": "Guided - Abrahadabra D",
+          "path": "Xenolex/Guided - Abrahadabra D.json"
+        },
+        {
+          "name": "Guided - Abrahadabra E",
+          "path": "Xenolex/Guided - Abrahadabra E.json"
+        },
+        {
+          "name": "Guided - Abrahadabra F",
+          "path": "Xenolex/Guided - Abrahadabra F.json"
+        },
+        {
+          "name": "Guided - Abrahadabra G",
+          "path": "Xenolex/Guided - Abrahadabra G.json"
+        },
+        {
+          "name": "Guided - Abrahadabra H",
+          "path": "Xenolex/Guided - Abrahadabra H.json"
+        },
+        {
+          "name": "Guided - Abrahadabra I",
+          "path": "Xenolex/Guided - Abrahadabra I.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Ion",
+          "path": "Xenolex/Guided - Abrahadabra Ion.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Ix",
+          "path": "Xenolex/Guided - Abrahadabra Ix.json"
+        },
+        {
+          "name": "Guided - Abrahadabra J",
+          "path": "Xenolex/Guided - Abrahadabra J.json"
+        },
+        {
+          "name": "Guided - Abrahadabra K",
+          "path": "Xenolex/Guided - Abrahadabra K.json"
+        },
+        {
+          "name": "Guided - Abrahadabra L",
+          "path": "Xenolex/Guided - Abrahadabra L.json"
+        },
+        {
+          "name": "Guided - Abrahadabra M",
+          "path": "Xenolex/Guided - Abrahadabra M.json"
+        },
+        {
+          "name": "Guided - Abrahadabra N",
+          "path": "Xenolex/Guided - Abrahadabra N.json"
+        },
+        {
+          "name": "Guided - Abrahadabra O",
+          "path": "Xenolex/Guided - Abrahadabra O.json"
+        },
+        {
+          "name": "Guided - Abrahadabra P",
+          "path": "Xenolex/Guided - Abrahadabra P.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Ph",
+          "path": "Xenolex/Guided - Abrahadabra Ph.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Pip",
+          "path": "Xenolex/Guided - Abrahadabra Pip.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Q",
+          "path": "Xenolex/Guided - Abrahadabra Q.json"
+        },
+        {
+          "name": "Guided - Abrahadabra R",
+          "path": "Xenolex/Guided - Abrahadabra R.json"
+        },
+        {
+          "name": "Guided - Abrahadabra S",
+          "path": "Xenolex/Guided - Abrahadabra S.json"
+        },
+        {
+          "name": "Guided - Abrahadabra T",
+          "path": "Xenolex/Guided - Abrahadabra T.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Tek",
+          "path": "Xenolex/Guided - Abrahadabra Tek.json"
+        },
+        {
+          "name": "Guided - Abrahadabra U",
+          "path": "Xenolex/Guided - Abrahadabra U.json"
+        },
+        {
+          "name": "Guided - Abrahadabra V",
+          "path": "Xenolex/Guided - Abrahadabra V.json"
+        },
+        {
+          "name": "Guided - Abrahadabra W",
+          "path": "Xenolex/Guided - Abrahadabra W.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Wy",
+          "path": "Xenolex/Guided - Abrahadabra Wy.json"
+        },
+        {
+          "name": "Guided - Abrahadabra X",
+          "path": "Xenolex/Guided - Abrahadabra X.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Y",
+          "path": "Xenolex/Guided - Abrahadabra Y.json"
+        },
+        {
+          "name": "Guided - Abrahadabra Z",
+          "path": "Xenolex/Guided - Abrahadabra Z.json"
+        },
+        {
+          "name": "Guided - CZN A",
+          "path": "Xenolex/Guided - CZN A.json"
+        },
+        {
+          "name": "Guided - CZN B",
+          "path": "Xenolex/Guided - CZN B.json"
+        },
+        {
+          "name": "Guided - CZN C",
+          "path": "Xenolex/Guided - CZN C.json"
+        },
+        {
+          "name": "Guided - CZN D",
+          "path": "Xenolex/Guided - CZN D.json"
+        },
+        {
+          "name": "Guided - CZN E",
+          "path": "Xenolex/Guided - CZN E.json"
+        },
+        {
+          "name": "Guided - CZN F",
+          "path": "Xenolex/Guided - CZN F.json"
+        },
+        {
+          "name": "Guided - CZN G",
+          "path": "Xenolex/Guided - CZN G.json"
+        },
+        {
+          "name": "Guided - CZN H",
+          "path": "Xenolex/Guided - CZN H.json"
+        },
+        {
+          "name": "Guided - CZN I",
+          "path": "Xenolex/Guided - CZN I.json"
+        },
+        {
+          "name": "Guided - CZN Ion",
+          "path": "Xenolex/Guided - CZN Ion.json"
+        },
+        {
+          "name": "Guided - CZN Ix",
+          "path": "Xenolex/Guided - CZN Ix.json"
+        },
+        {
+          "name": "Guided - CZN J",
+          "path": "Xenolex/Guided - CZN J.json"
+        },
+        {
+          "name": "Guided - CZN K",
+          "path": "Xenolex/Guided - CZN K.json"
+        },
+        {
+          "name": "Guided - CZN L",
+          "path": "Xenolex/Guided - CZN L.json"
+        },
+        {
+          "name": "Guided - CZN M",
+          "path": "Xenolex/Guided - CZN M.json"
+        },
+        {
+          "name": "Guided - CZN N",
+          "path": "Xenolex/Guided - CZN N.json"
+        },
+        {
+          "name": "Guided - CZN O",
+          "path": "Xenolex/Guided - CZN O.json"
+        },
+        {
+          "name": "Guided - CZN P",
+          "path": "Xenolex/Guided - CZN P.json"
+        },
+        {
+          "name": "Guided - CZN Ph",
+          "path": "Xenolex/Guided - CZN Ph.json"
+        },
+        {
+          "name": "Guided - CZN Pip",
+          "path": "Xenolex/Guided - CZN Pip.json"
+        },
+        {
+          "name": "Guided - CZN Q",
+          "path": "Xenolex/Guided - CZN Q.json"
+        },
+        {
+          "name": "Guided - CZN R",
+          "path": "Xenolex/Guided - CZN R.json"
+        },
+        {
+          "name": "Guided - CZN S",
+          "path": "Xenolex/Guided - CZN S.json"
+        },
+        {
+          "name": "Guided - CZN T",
+          "path": "Xenolex/Guided - CZN T.json"
+        },
+        {
+          "name": "Guided - CZN Tek",
+          "path": "Xenolex/Guided - CZN Tek.json"
+        },
+        {
+          "name": "Guided - CZN U",
+          "path": "Xenolex/Guided - CZN U.json"
+        },
+        {
+          "name": "Guided - CZN V",
+          "path": "Xenolex/Guided - CZN V.json"
+        },
+        {
+          "name": "Guided - CZN W",
+          "path": "Xenolex/Guided - CZN W.json"
+        },
+        {
+          "name": "Guided - CZN Wy",
+          "path": "Xenolex/Guided - CZN Wy.json"
+        },
+        {
+          "name": "Guided - CZN X",
+          "path": "Xenolex/Guided - CZN X.json"
+        },
+        {
+          "name": "Guided - CZN Y",
+          "path": "Xenolex/Guided - CZN Y.json"
+        },
+        {
+          "name": "Guided - CZN Z",
+          "path": "Xenolex/Guided - CZN Z.json"
+        },
+        {
+          "name": "Guided - Ogdoad A",
+          "path": "Xenolex/Guided - Ogdoad A.json"
+        },
+        {
+          "name": "Guided - Ogdoad B",
+          "path": "Xenolex/Guided - Ogdoad B.json"
+        },
+        {
+          "name": "Guided - Ogdoad C",
+          "path": "Xenolex/Guided - Ogdoad C.json"
+        },
+        {
+          "name": "Guided - Ogdoad D",
+          "path": "Xenolex/Guided - Ogdoad D.json"
+        },
+        {
+          "name": "Guided - Ogdoad E",
+          "path": "Xenolex/Guided - Ogdoad E.json"
+        },
+        {
+          "name": "Guided - Ogdoad F",
+          "path": "Xenolex/Guided - Ogdoad F.json"
+        },
+        {
+          "name": "Guided - Ogdoad G",
+          "path": "Xenolex/Guided - Ogdoad G.json"
+        },
+        {
+          "name": "Guided - Ogdoad H",
+          "path": "Xenolex/Guided - Ogdoad H.json"
+        },
+        {
+          "name": "Guided - Ogdoad I",
+          "path": "Xenolex/Guided - Ogdoad I.json"
+        },
+        {
+          "name": "Guided - Ogdoad Ion",
+          "path": "Xenolex/Guided - Ogdoad Ion.json"
+        },
+        {
+          "name": "Guided - Ogdoad Ix",
+          "path": "Xenolex/Guided - Ogdoad Ix.json"
+        },
+        {
+          "name": "Guided - Ogdoad J",
+          "path": "Xenolex/Guided - Ogdoad J.json"
+        },
+        {
+          "name": "Guided - Ogdoad K",
+          "path": "Xenolex/Guided - Ogdoad K.json"
+        },
+        {
+          "name": "Guided - Ogdoad L",
+          "path": "Xenolex/Guided - Ogdoad L.json"
+        },
+        {
+          "name": "Guided - Ogdoad M",
+          "path": "Xenolex/Guided - Ogdoad M.json"
+        },
+        {
+          "name": "Guided - Ogdoad N",
+          "path": "Xenolex/Guided - Ogdoad N.json"
+        },
+        {
+          "name": "Guided - Ogdoad O",
+          "path": "Xenolex/Guided - Ogdoad O.json"
+        },
+        {
+          "name": "Guided - Ogdoad P",
+          "path": "Xenolex/Guided - Ogdoad P.json"
+        },
+        {
+          "name": "Guided - Ogdoad Ph",
+          "path": "Xenolex/Guided - Ogdoad Ph.json"
+        },
+        {
+          "name": "Guided - Ogdoad Pip",
+          "path": "Xenolex/Guided - Ogdoad Pip.json"
+        },
+        {
+          "name": "Guided - Ogdoad Q",
+          "path": "Xenolex/Guided - Ogdoad Q.json"
+        },
+        {
+          "name": "Guided - Ogdoad R",
+          "path": "Xenolex/Guided - Ogdoad R.json"
+        },
+        {
+          "name": "Guided - Ogdoad S",
+          "path": "Xenolex/Guided - Ogdoad S.json"
+        },
+        {
+          "name": "Guided - Ogdoad T",
+          "path": "Xenolex/Guided - Ogdoad T.json"
+        },
+        {
+          "name": "Guided - Ogdoad Tek",
+          "path": "Xenolex/Guided - Ogdoad Tek.json"
+        },
+        {
+          "name": "Guided - Ogdoad U",
+          "path": "Xenolex/Guided - Ogdoad U.json"
+        },
+        {
+          "name": "Guided - Ogdoad V",
+          "path": "Xenolex/Guided - Ogdoad V.json"
+        },
+        {
+          "name": "Guided - Ogdoad W",
+          "path": "Xenolex/Guided - Ogdoad W.json"
+        },
+        {
+          "name": "Guided - Ogdoad Wy",
+          "path": "Xenolex/Guided - Ogdoad Wy.json"
+        },
+        {
+          "name": "Guided - Ogdoad X",
+          "path": "Xenolex/Guided - Ogdoad X.json"
+        },
+        {
+          "name": "Guided - Ogdoad Y",
+          "path": "Xenolex/Guided - Ogdoad Y.json"
+        },
+        {
+          "name": "Guided - Ogdoad Z",
+          "path": "Xenolex/Guided - Ogdoad Z.json"
+        },
+        {
+          "name": "Wild - Abrahadabra X",
+          "path": "Xenolex/Wild - Abrahadabra X.json"
+        },
+        {
+          "name": "Wild - CZN Pip",
+          "path": "Xenolex/Wild - CZN Pip.json"
+        },
+        {
+          "name": "Wild - CZN U",
+          "path": "Xenolex/Wild - CZN U.json"
+        },
+        {
+          "name": "Wild - Ogdoad O",
+          "path": "Xenolex/Wild - Ogdoad O.json"
+        },
+        {
+          "name": "Wild - Ogdoad Y",
+          "path": "Xenolex/Wild - Ogdoad Y.json"
+        }
+      ]
     }
   ]
 }

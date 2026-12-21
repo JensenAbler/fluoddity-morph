@@ -25,6 +25,7 @@
  * category left out of the cycle entirely. See `ARCHIVE_CATEGORY`.
  */
 
+import { XENOLEX } from '../xenolex/catalog.ts';
 import type { PresetCatalog } from '../orchestrator/projectCommands.ts';
 import {
   type StoredConfig,
@@ -208,7 +209,7 @@ export class ConfigStore {
       // of Core into a backlog nobody asked to visit. Archive stays fully
       // loadable -- `entry()` resolves it, the menu lists it -- it just is not
       // part of the rotation.
-      if (category !== ARCHIVE_CATEGORY) order.push(...sorted);
+      if (category !== ARCHIVE_CATEGORY && category !== XENOLEX) order.push(...sorted);
     }
     return { categories: Object.freeze(categories), order: Object.freeze(order) };
   }
