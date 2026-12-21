@@ -10,6 +10,21 @@ struct DotSettings {
 @group(1) @binding(2) var current_sampler: sampler;
 
 const DOT_TAU = 6.28318530718;
+// One periodic coordinate, as (cos, sin). Evaluate on [-pi/2, pi/2]
+// so opposite sides of the texture meet at exactly the same angle.
+// Two Fourier terms in the Jacobi amplitude (q = exp(-pi)) compensate
+// for the different x and y scales of the double cover.
+fn wrapped_axis(p: f32) -> vec2f {
+    let shift = select(0.0, sign(p), abs(p) > 0.5);
+    let cs = sphere_cs((p - shift) * (DOT_TAU * 0.5));
+    let sin2 = 2.0 * cs.x * cs.y;
+    let cos2 = cs.x * cs.x - cs.y * cs.y;
+    let offset = sin2 * (0.086266738 + 0.0037348724 * cos2);
+    let rot = sphere_cs(offset);
+    let adjusted = cs * rot.x + vec2f(-cs.y, cs.x) * rot.y;
+    return select(adjusted, -adjusted, shift != 0.0);
+}
+
 fn dot_normal(uv: vec2f, chart: i32) -> vec3f {
     if (chart == 1) { return sphere_decode(uv); }
     let p = uv * 2.0 - 1.0;
@@ -17,14 +32,37 @@ fn dot_normal(uv: vec2f, chart: i32) -> vec3f {
         let a = p * vec2f(PI, PI * 0.5);
         return normalize(vec3f(sin(a.x) * cos(a.y), sin(a.y), cos(a.x) * cos(a.y)));
     }
-    // A continuous double cover for the wraparound world. Rotate the square
-    // into a diamond of twice the area. Turn the four excess triangles back
-    // through the identified edge midpoints of the octahedral chart. Opposite
-    // boundaries now coincide on BOTH axes. No teleport at a world wrap.
-    var q = vec2f(p.x + p.y, p.y - p.x);
-    if (abs(q.x) > 1.0) { q = vec2f(2.0 * sign(q.x), 0.0) - q; }
-    if (abs(q.y) > 1.0) { q = vec2f(0.0, 2.0 * sign(q.y)) - q; }
-    return sphere_decode(q * 0.5 + 0.5);
+
+    // A smooth, doubly periodic map. Unlike joining triangular faces by
+    // position, the tangents agree across both seams and every former fold.
+    // At the four isolated branch points (u,v each 1/4 or 3/4) the tangent
+    // shrinks smoothly to zero. Retain the original 45 degree orientation.
+    let x = wrapped_axis(p.x);
+    let y = wrapped_axis(p.y);
+    let s = vec2f(x.y, y.y);
+    let xy = s * sqrt(vec2f(1.0) - 0.5 * s.yx * s.yx);
+    let side = vec2f(xy.x + xy.y, xy.y - xy.x) * 0.7071067811865476;
+    return normalize(vec3f(side, x.x * y.x));
+}
+
+// The radius must also join. Preserve the original signal over the center
+// of the field and smoothly blend in the periodic copy near an edge.
+// For p in [-1,1], the mirrored offset differs by one full period.
+// Both ends then evaluate the same pair with the same first derivative.
+fn wrapped_weight(p: f32) -> f32 {
+    return 0.5 * smoothstep(0.60, 1.0, abs(p));
+}
+fn wrapped_band(p: f32, wave: f32, phase: f32) -> f32 {
+    let other = p - 2.0 * sign(p);
+    return mix(cos(p * wave + phase), cos(other * wave + phase), wrapped_weight(p));
+}
+fn wrapped_direction(p: vec2f) -> vec2f {
+    // Odd, with value 0 and slope -2 at both endpoints.
+    return p * (vec2f(1.0) - p * p);
+}
+fn wrapped_distance(p: vec2f) -> f32 {
+    let t = max(abs(p) - vec2f(0.75), vec2f(0.0)) * 4.0;
+    return length(abs(p) - 0.125 * t * t);
 }
 
 // Return neutral on grey. Treat hue as an angle so red wraps continuously.
@@ -53,6 +91,7 @@ fn dot_signal(source: i32, uv: vec2f, e: Entity, id: u32, rgb: vec3f) -> f32 {
     let dir = dot_unit(v);
     let heading = DOT_TAU * angle;
     let wave = DOT_TAU * g;
+    let wrapped = dots.shape.w == 0.0;
     let cohort = u32(max(0.0, e_col_params(e).y));
     // The four trail sources sample the same current front buffer as TRAIL.
     // Guided letters have no such texture. They get a neutral contribution.
@@ -73,24 +112,46 @@ fn dot_signal(source: i32, uv: vec2f, e: Entity, id: u32, rgb: vec3f) -> f32 {
         case 3: { return g * dot(dir, vec2f(cos(heading), sin(heading))); }
         case 4: { return g * v.x / max(e_size(e), 1e-7); }
         case 5: { return g * v.y / max(e_size(e), 1e-7); }
-        case 6: { return g * dot(dot_unit(e_pos(e)), dir); }
-        case 7: { return g * dot_cross(dot_unit(e_pos(e)), dir); }
+        case 6, 7: {
+            var radial = dot_unit(e_pos(e));
+            if (wrapped) {
+                let axis = wrapped_direction(p) * world_half_extent_from_res(u.canvas_res.xy);
+                radial = axis * inverseSqrt(dot(axis,axis) + 0.0009);
+            }
+            return g * select(dot(radial, dir), dot_cross(radial, dir), source == 7);
+        }
         case 8: { return g * dot_hash(cohort); }
         case 9: { return g * (f32(cohort & 1u) * 2.0 - 1.0); }
         case 10: { return g * dot_hash(id); }
-        case 11: { return g * (length(p) * 1.65 - 1.0); }
-        case 12: { return cos(p.y * wave + heading); }
-        case 13: { return cos(p.x * wave + heading); }
-        case 14: { return cos(length(p) * wave * 3.0 + heading); }
-        case 15: { return sin(p.x * wave * 2.0) * sin(p.y * wave * 2.0); }
+        case 11, 14: {
+            let r = select(length(p), wrapped_distance(p), wrapped);
+            if (source == 11) { return g * (r * 1.65 - 1.0); }
+            return cos(r * wave * 3.0 + heading);
+        }
+        case 12, 13: {
+            let axis = select(p.x, p.y, source == 12);
+            if (wrapped) { return wrapped_band(axis, wave, heading); }
+            return cos(axis * wave + heading);
+        }
+        case 15: {
+            if (wrapped) {
+                return wrapped_band(p.x, wave * 2.0, -0.5 * PI)
+                     * wrapped_band(p.y, wave * 2.0, -0.5 * PI);
+            }
+            return sin(p.x * wave * 2.0) * sin(p.y * wave * 2.0);
+        }
         case 20: { return g * (2.0 * dot(rgb, vec3f(0.2126, 0.7152, 0.0722)) - 1.0); }
         case 21: { return g * (2.0 * rgb.r - 1.0); }
         case 22: { return g * (2.0 * rgb.g - 1.0); }
         case 23: { return g * (2.0 * rgb.b - 1.0); }
         case 24: { return hue_peak(rgb, angle, max(2.0, round(g * 3.0))); }
         case 25: {
-            if (dot(p,p) < 1e-12) { return 0.0; }
-            return cos(3.0 * atan2(p.y,p.x) + length(p) * wave * 2.0 + heading);
+            let axis = select(p, wrapped_direction(p), wrapped);
+            let axis2 = dot(axis,axis);
+            if (axis2 < 1e-12) { return 0.0; }
+            let r = select(length(p), wrapped_distance(p), wrapped);
+            let fade = select(1.0, smoothstep(0.0, 0.004, axis2), wrapped);
+            return fade * cos(3.0 * atan2(axis.y,axis.x) + r * wave * 2.0 + heading);
         }
         default: { return 0.0; }
     }

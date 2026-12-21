@@ -164,6 +164,7 @@ import { MorphTimeline, startOf } from '../morph/morph.ts';
 import { Evolver } from '../evolve/evolve.ts';
 import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts';
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
+import { DepthLog, sphereView } from '../telemetry/sphereDepth.ts';
 import { MotionTrace } from '../telemetry/motionTrace.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
@@ -441,6 +442,19 @@ export class Orchestrator implements CommandBus {
 
   /** Samples and 👍/👎 marks to the server log. See `telemetry/telemetry.ts`. */
   private readonly telemetry = new Telemetry();
+  // Record the scene at the action itself. snapshot() consumes the frame-rate
+  // counters, so it must stay on its regular sample/feedback schedule.
+  readonly depthLog = new DepthLog(this.telemetry, () => this.camera.state.sphere, () => ({
+    name: this.project.name, paused: this.paused,
+    frame: this.letters.system ? this.letters.frameCount : this.system.frameCount,
+    particles: this.letters.system ? this.letters.entityCount : this.system.entityCount,
+    trailsAvailable: !this.letters.isGuided,
+    colorByCohort: selectedConfig(this.project).colorByCohort,
+    cohortFade: this.cohortFade,
+    evolve: this.evolver.running ? {
+      ...this.evolver.debug(), nearest: this.evolver.view().nearestName,
+    } : undefined,
+  }));
   private motionTrace?: MotionTrace;
 
   /**
@@ -1084,6 +1098,7 @@ export class Orchestrator implements CommandBus {
         this.applyPhysics(this.project);
       }
     }
+    this.depthLog.observe();
     this.telemetry.tick(
       performance.now(),
       (this.evolver.running || this.morph.playing || this.drift.running) && !this.paused,
@@ -2552,6 +2567,7 @@ export class Orchestrator implements CommandBus {
       name: this.project.name,
       paused: this.paused,
       perf: this.takePerf(),
+      view: sphereView(this.camera.state.sphere),
       temp:
         temp === undefined
           ? undefined

@@ -1,5 +1,6 @@
 import { CHARTS, CURVES, DEPTH_PRESETS, SOURCES, shuffleDepth, validMix, type DepthMix } from '../camera/depth.ts';
 import type { SphereOrbit } from '../camera/sphere.ts';
+import { parseDepthCode, type DepthLog } from '../telemetry/sphereDepth.ts';
 import './depthPanel.css';
 
 const STORAGE = 'fluoddity.sphere.mixes.v1';
@@ -15,10 +16,32 @@ function loadMixes(): Saved[] {
 }
 
 /** Bound once alongside orbit gestures. Never writes a save or a simulation preset. */
-export function bindDepth(orbit: SphereOrbit, params: URLSearchParams): () => void {
+export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: DepthLog): () => void {
   const depth = orbit.depth;
-  const requested = DEPTH_PRESETS.find(p => p.id === params.get('depth'));
-  if (requested) depth.apply(requested.mix);
+  const saved = loadMixes();
+  const id = params.get('depth');
+  const requested = DEPTH_PRESETS.find(p => p.id === id);
+  const replay = parseDepthCode(id);
+  let message = '';
+  if (requested) {
+    depth.apply(requested.mix);
+    if (orbit.dots) log.record('preset', undefined, requested.id);
+  } else if (orbit.dots && id === 'latest') {
+    // Explicit return link for mixes saved before depth logging existed.
+    const last = saved.at(-1);
+    if (last) {
+      depth.apply(last.mix);
+      message = 'Loaded the last mix saved on this device.';
+      log.record('latest');
+    } else {
+      message = 'No saved mix here. Open this link in the browser you saved it in.';
+      log.record('missing');
+    }
+  } else if (orbit.dots && replay) {
+    depth.apply(replay.mix);
+    depth.bypass = replay.bypass;
+    log.record('replay');
+  }
   if (params.has('nopanel')) return () => {};
   depth.open = orbit.dots && params.has('ui') && params.has('depth');
   const host = document.createElement('aside');
@@ -78,7 +101,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams): () => vo
   const undo = find<HTMLButtonElement>('[data-undo]');
   const more = find('[data-more]');
   const details = find('#depth-details');
-  const saved = loadMixes();
+  status.textContent = message;
   const history: DepthMix[] = [];
   const remember = () => {
     history.push({ ...depth.mix });
@@ -142,6 +165,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams): () => vo
       if (key === 'b' && !next.second) next.second = 15;
       if (key === 'a' && !next.amount) next.amount = 30;
       apply(next);
+      log.record('edit', key);
     };
   }
   for (const slider of sliders) {
@@ -152,21 +176,39 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams): () => vo
       editing = true;
       depth.bypass = false;
       depth.mix[key] = slider.valueAsNumber;
+      log.slide(key);
       status.textContent = '';
       show();
     };
-    slider.onchange = slider.onblur = () => { editing = false; };
+    slider.onchange = slider.onblur = () => {
+      if (editing) log.endSlide();
+      editing = false;
+    };
   }
   presets.onchange = () => {
     const id = presets.value;
     const source = id.startsWith('saved-') ? saved[Number(id.slice(6))] : DEPTH_PRESETS.find(p => p.id === id);
-    if (source) apply(source.mix);
+    if (source) {
+      apply(source.mix);
+      if (id.startsWith('saved-')) log.record('restore');
+      else log.record('preset', undefined, id);
+    }
   };
-  find('[data-depth-shuffle]').onclick = () => apply(shuffleDepth(depth.mix));
-  compare.onclick = () => { depth.bypass = !depth.bypass; show(); };
+  find('[data-depth-shuffle]').onclick = () => {
+    apply(shuffleDepth(depth.mix));
+    log.record('shuffle');
+  };
+  compare.onclick = () => {
+    depth.bypass = !depth.bypass;
+    show();
+    log.record('compare');
+  };
   undo.onclick = () => {
     const previous = history.pop();
-    if (previous) depth.apply(previous);
+    if (previous) {
+      depth.apply(previous);
+      log.record('undo');
+    }
     status.textContent = '';
     show();
   };
@@ -179,7 +221,9 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams): () => vo
   function persist(next: Saved[]): void {
     try {
       localStorage.setItem(STORAGE, JSON.stringify(next));
-      status.textContent = next.length > saved.length ? 'Saved on this device.' : 'Mix removed.';
+      const added = next.length > saved.length;
+      status.textContent = added ? 'Saved on this device.' : 'Mix removed.';
+      log.record(added ? 'save' : 'remove');
       saved.splice(0, saved.length, ...next);
       rebuild();
       show();

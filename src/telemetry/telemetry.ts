@@ -123,8 +123,9 @@ export class Telemetry {
   }
 
   /** Something worth a line in the log that is not a sample (start, stop...). */
-  event(name: string, detail: object = {}): void {
+  event(name: string, detail: object = {}, immediate = false): void {
     this.push({ type: 'event', name, ...detail });
+    if (immediate) this.flush(false);
   }
 
   /** A UI usage record (see `uiUsage.ts`). Goes out with the next batch. */

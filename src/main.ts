@@ -303,7 +303,7 @@ async function start(): Promise<void> {
   if (params.has('torus') && params.get('torus') !== '0') cameraState.sphere.toggle('torus');
   else if (params.get('sphere') === 'native') cameraState.sphere.toggle('native');
   else if (params.has('sphere') && params.get('sphere') !== '0') cameraState.sphere.toggle('sphere');
-  const refreshDepth = bindDepth(cameraState.sphere, params);
+  const refreshDepth = bindDepth(cameraState.sphere, params, orchestrator.depthLog);
   bindSphere(canvas, cameraState.sphere);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
