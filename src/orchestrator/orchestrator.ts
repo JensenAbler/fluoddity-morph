@@ -3020,7 +3020,14 @@ export class Orchestrator implements CommandBus {
       // (`CommandVisit` says why). These two are button presses like any other.
       case 'toggleCameraMode':
         this.archive.recordCommand('toggleCameraMode', 'toggle camera mode');
-        this.camera.state.toggleMode();
+        // The remapped cloud has no single trail surface. M returns to
+        // the original 2D field without changing its physics.
+        if (this.camera.state.sphere.dots) {
+          this.camera.state.sphere.enabled = false;
+          this.camera.state.mode = 'trail';
+        } else {
+          this.camera.state.toggleMode();
+        }
         return;
 
       case 'resetCamera':

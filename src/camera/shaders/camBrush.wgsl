@@ -274,6 +274,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     if (length(centered) > 0.5) { discard; }   // circular sprite, not a square
 
     let kernel = gaussian(centered, 0.163);
+    return vec4f(particle_rgb(in) * kernel * u.sprite.y * in.light, 1.0);
+}
+
+// Both cameras use the actual displayed color, including the cohort fade.
+fn particle_rgb(in: VsOut) -> vec3f {
 
     // THE THREE COLOUR MODES. Exactly one applies -- see `sand/colorMode.ts` on
     // why this is an enumerated mode rather than two independent toggles.
@@ -367,5 +372,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         rgb = mix(rgb, hsv2rgb(vec3f(behavior_hue, saturation * wash, 1.0)),
                   clamp(cohort_color_fade(), 0.0, 1.0));
     }
-    return vec4f(rgb * kernel * u.sprite.y * dim * in.light, 1.0);
+    return rgb * dim;
 }
+
+#include "depth.wgsl"

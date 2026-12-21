@@ -153,6 +153,13 @@ export class Camera {
   private trailUniformGroup: GPUBindGroup | null = null;
 
   private particlePipeline: GPURenderPipeline | null = null;
+  private dotGlow: GPURenderPipeline | null = null;
+  private dotSolid: GPURenderPipeline | null = null;
+  private dotLayout: GPUBindGroupLayout | null = null;
+  private dotGroups = new WeakMap<GPUTextureView, GPUBindGroup>();
+  private readonly dotUniforms: GPUBuffer;
+  private depthTarget: GPUTexture | null = null;
+  private depthView: GPUTextureView | null = null;
   private particleLayout: GPUBindGroupLayout | null = null;
   /**
    * Built once, unlike the canvas group: the entity buffer never swaps, so
@@ -229,6 +236,9 @@ export class Camera {
       label: 'CameraViewUniforms',
       size: CAMERA_VIEW_UNIFORM_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.dotUniforms = device.createBuffer({
+      label: 'DotSettings', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.camBrushUniforms = device.createBuffer({
       label: 'CamBrushUniforms',
@@ -362,6 +372,7 @@ export class Camera {
    * what a stale still should do.
    */
   invalidateTargets(): void {
+    this.releaseDepth();
     this.accumGroup = null;
     this.samplesTaken = 0;
   }
@@ -457,6 +468,38 @@ export class Camera {
       },
     });
 
+    this.dotLayout = device.createBindGroupLayout({
+      label: 'sphere-depth',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, texture: {} },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, sampler: {} },
+      ],
+    });
+    this.dotGroups = new WeakMap();
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.particleLayout, this.dotLayout] });
+    const createDots = (solid: boolean) => device.createRenderPipeline({
+      label: solid ? 'sphere-solid' : 'sphere-glow',
+      layout,
+      vertex: { module, entryPoint: 'vs_dots' },
+      fragment: {
+        module, entryPoint: 'fs_dots',
+        targets: [{
+          format: this.targetFormat,
+          blend: solid ? undefined : {
+            color: { srcFactor: 'one', dstFactor: 'one' },
+            alpha: { srcFactor: 'one', dstFactor: 'one' },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-strip' },
+      depthStencil: solid ? {
+        format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less',
+      } : undefined,
+    });
+    this.dotGlow = createDots(false);
+    this.dotSolid = createDots(true);
+
     // Invalidate: the layout object is new, so the old group no longer matches.
     this.particleGroup = null;
     this.particleGroupBuffer = null;
@@ -496,6 +539,21 @@ export class Camera {
     // 24 wasted bytes against a class of bug that appears one frame after a
     // toggle and then corrects itself, which is the worst kind to reproduce.
     const queue = this.device.queue;
+    const orbit = this.state.sphere;
+    if (orbit.dots) {
+      queue.writeBuffer(this.dotUniforms, 0, orbit.depth.pack(!frame.particlesOnly));
+    }
+    if (orbit.dots && orbit.depth.mix.solid) {
+      if (!this.depthTarget) {
+        this.depthTarget = this.device.createTexture({
+          label: 'sphere-depth', size: [frame.windowSize[0], frame.windowSize[1]],
+          format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        this.depthView = this.depthTarget.createView();
+      }
+    } else if (this.depthTarget) {
+      this.releaseDepth();
+    }
     queue.writeBuffer(this.viewUniforms, 0, packCameraViewUniforms(view));
     queue.writeBuffer(
       this.camBrushUniforms,
@@ -593,7 +651,7 @@ export class Camera {
     const hdr = this.targets.hdr;
     if (hdr === null) return;
 
-    if (frame.particlesOnly || this.state.mode === 'particles') {
+    if (this.state.sphere.dots || frame.particlesOnly || this.state.mode === 'particles') {
       this.renderParticles(encoder, hdr, frame);
     } else {
       this.renderTrail(encoder, hdr, frame);
@@ -654,7 +712,28 @@ export class Camera {
       this.particleGroupBuffer = frame.entities;
     }
 
+    let pipeline = this.particlePipeline;
+    let dotGroup: GPUBindGroup | undefined;
+    const orbit = this.state.sphere;
+    if (orbit.dots && this.dotLayout && this.dotGlow && this.dotSolid) {
+      pipeline = orbit.depth.mix.solid ? this.dotSolid : this.dotGlow;
+      dotGroup = this.dotGroups.get(frame.canvas);
+      if (!dotGroup) {
+        dotGroup = this.device.createBindGroup({
+          label: 'sphere-depth', layout: this.dotLayout,
+          entries: [
+            { binding: 0, resource: { buffer: this.dotUniforms } },
+            { binding: 1, resource: frame.canvas },
+            { binding: 2, resource: this.canvasSampler },
+          ],
+        });
+        this.dotGroups.set(frame.canvas, dotGroup);
+      }
+    }
     const pass = encoder.beginRenderPass({
+      depthStencilAttachment: this.depthView ? {
+        view: this.depthView, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard',
+      } : undefined,
       label: 'camera-particles',
       timestampWrites: timestampWrites('camera-particles'),
       colorAttachments: [
@@ -669,7 +748,8 @@ export class Camera {
         },
       ],
     });
-    pass.setPipeline(this.particlePipeline);
+    pass.setPipeline(pipeline);
+    if (dotGroup) pass.setBindGroup(1, dotGroup);
     pass.setBindGroup(0, this.particleGroup);
     // 4 vertices per entity, instanced. No vertex buffer -- the quad comes from
     // the vertex index and the entity from the instance index.
@@ -722,7 +802,15 @@ export class Camera {
     pass.end();
   }
 
+  private releaseDepth(): void {
+    this.depthTarget?.destroy();
+    this.depthTarget = null;
+    this.depthView = null;
+  }
+
   destroy(): void {
+    this.releaseDepth();
+    this.dotUniforms.destroy();
     this.viewUniforms.destroy();
     this.camBrushUniforms.destroy();
     this.accumUniforms.destroy();

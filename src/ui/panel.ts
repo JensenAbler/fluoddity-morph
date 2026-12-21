@@ -899,12 +899,20 @@ export class Panel {
         const orbit = opts.sphere;
         if (!orbit) return;
         orbit.toggle(mode);
-        const label = orbit.spherical ? 'Sphere · Spherical physics' : 'Torus · Standard physics';
+        const label = orbit.dots ? '3D dots · 2D physics'
+          : orbit.spherical ? 'Native Sphere · Spherical physics' : 'Torus · Standard physics';
         this.toast.show(orbit.enabled
           ? label + ' · Drag to turn, tap to spin, pinch or scroll to zoom.'
           : 'Flat view restored.');
       },
-      isSphere: () => opts.sphere?.spherical ?? false,
+      onSphereDepth: () => {
+        const orbit = opts.sphere;
+        if (!orbit) return;
+        if (!orbit.dots) orbit.toggle('sphere');
+        orbit.depth.open = true;
+      },
+      isSphere: () => opts.sphere?.dots ?? false,
+      isNativeSphere: () => opts.sphere?.spherical ?? false,
       isTorus: () => opts.sphere?.toroidal ?? false,
       isUiHidden: () => this.hiddenFlag,
       onShowWelcome: () => {

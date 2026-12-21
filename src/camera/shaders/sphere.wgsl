@@ -7,7 +7,10 @@ fn globe_scale(window_size: vec2f, radius: f32) -> vec2f {
 }
 
 fn globe_position(uv: vec2f, camera: vec4f) -> vec3f {
-    let n = sphere_decode(uv);
+    return rotate_globe(sphere_decode(uv), camera);
+}
+
+fn rotate_globe(n: vec3f, camera: vec4f) -> vec3f {
     let side = camera.y * n.x + camera.x * n.z;
     let depth = camera.y * n.z - camera.x * n.x;
     let cp = sqrt(max(0.0, 1.0 - camera.z * camera.z));

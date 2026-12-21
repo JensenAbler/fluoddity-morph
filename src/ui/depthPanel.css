@@ -1,0 +1,117 @@
+#sphere-depth {
+  position: fixed;
+  z-index: 42;
+  top: calc(env(safe-area-inset-top, 0px) + 38px);
+  left: calc(env(safe-area-inset-left, 0px) + 9px);
+  color: #f4f3fa;
+  font: 14px/1.3 system-ui, sans-serif;
+  color-scheme: dark;
+  --edge: 1px solid #ffffff21;
+  --pink: #ffa3a8;
+}
+#sphere-depth [hidden] { display: none !important; }
+#sphere-depth * { box-sizing: border-box; }
+#sphere-depth button, #sphere-depth select {
+  background: #ffffff0c;
+  border: var(--edge);
+  color: inherit;
+  border-radius: 7px;
+  padding: 0 8px;
+  height: 34px;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#sphere-depth button:disabled { opacity: .45; cursor: default; }
+#sphere-depth :focus-visible { outline: 2px solid #8dcafa; outline-offset: 1px; }
+#sphere-depth button:hover:enabled { background-color: #ffffff1d; }
+#sphere-depth button[aria-pressed="true"] { background: #ffadb6; color: #211922; }
+#sphere-depth [data-depth-toggle], #depth-controls {
+  background: rgba(28, 28, 32, .95);
+  box-shadow: 0 6px 24px #0005;
+  border: var(--edge);
+}
+#sphere-depth [data-depth-toggle] { padding-inline: 12px; height: 38px; border-radius: 19px; }
+#sphere-depth [data-depth-toggle]:hover { background-color: #35353c; }
+#sphere-depth .depth-orb {
+  display: inline-block;
+  width: 15px; height: 15px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 68% 28%, #ffde9e, #ed828d 32%, #9762cd 59%, #54bbff 83%);
+  vertical-align: -2px; margin-right: 4px;
+}
+#depth-controls {
+  width: min(352px, calc(100vw - 18px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 13px;
+  padding: 8px 10px;
+  scrollbar-width: thin;
+}
+#sphere-depth header, #sphere-depth .depth-row, #sphere-depth label, #sphere-depth .depth-bottom {
+  display: flex; gap: 7px; align-items: center;
+}
+#sphere-depth header strong { flex: 1; font-weight: 570; }
+#sphere-depth header { margin-bottom: 6px; }
+#sphere-depth [data-close] { font-size: 22px; line-height: 1; min-width: 34px; }
+#sphere-depth .depth-row { margin-bottom: 6px; }
+#sphere-depth select {
+  flex: 1; min-width: 0; padding-right: 25px; appearance: none;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, #babac7 50%), linear-gradient(135deg, #babac7 50%, transparent 50%);
+  background-position: right 13px center, right 8px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+#sphere-depth option, #sphere-depth optgroup { background: #28282e; color: white; }
+#sphere-depth [data-depth-preset] { color: var(--pink); font-weight: 560; }
+#sphere-depth .depth-channel select { flex: 0 0 44%; }
+#sphere-depth input[type=range] { width: 0; flex: 1; min-width: 0; height: 32px; margin: 0; accent-color: var(--pink); }
+#sphere-depth .depth-channel input, #sphere-depth .depth-hue { appearance: none; background: transparent; cursor: pointer; }
+#sphere-depth .depth-channel input::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #4fbbfb, #b195df, #eee 49%, white 51%, #f09593, #ffc374);
+  height: 4px;
+  border-radius: 4px;
+}
+#sphere-depth input.depth-hue::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 6px;
+  background: linear-gradient(90deg,#ff5656,#ffe13a,#5af884,#47edf9,#565dff,#f655fb,#ff5656);
+}
+#sphere-depth .depth-channel input::-webkit-slider-thumb,
+#sphere-depth input.depth-hue::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; margin-top: -6px;
+  border-radius: 50%; background: #fafafa; box-shadow: 0 0 0 1px #0006, 0 1px 5px #0009;
+}
+#sphere-depth output { width: 47px; text-align: right; font-variant-numeric: tabular-nums; color: #eeeef5; }
+#sphere-depth .depth-bottom button { background: transparent; border-color: transparent; color: #d3d3e1; }
+#sphere-depth [data-more] { margin-right: auto; padding-left: 2px; color: #afdaff; }
+#sphere-depth [data-more]::after { content: ' ＋'; }
+#sphere-depth [data-more][aria-expanded=true]::after { content: ' −'; }
+#sphere-depth .depth-status { color: #fcc6bf; font-size: 13px; }
+#sphere-depth #depth-details { border-top: var(--edge); margin-top: 4px; }
+#sphere-depth label { margin-block: 5px; }
+#sphere-depth label select { flex: 0 0 61%; margin-left: auto; }
+#sphere-depth p { color: #cac9d6; margin: 9px 0; font-size: 13px; line-height: 1.45; }
+@media (pointer: coarse) {
+  #sphere-depth button, #sphere-depth select { height: 38px; }
+  #sphere-depth select { font-size: 16px; }
+  #sphere-depth .depth-channel select { flex-basis: 43%; }
+}
+/* Keep the middle of the canvas visible while tuning depth on a phone.
+   Advanced controls scroll within the same footprint as the mixer. */
+@media (max-width: 760px), (max-height: 540px) {
+  #depth-controls:has(#depth-details:not([hidden])) .depth-row { display: none; }
+  #sphere-depth #depth-details {
+    max-height: clamp(126px, calc(32dvh - 105px), 212px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 5px;
+    scrollbar-width: thin;
+  }
+}
+@media (max-width: 370px) {
+  #sphere-depth .depth-row { gap: 4px; }
+  #sphere-depth button { padding: 0 5px; }
+  #sphere-depth .depth-bottom { gap: 0; }
+}

@@ -56,6 +56,7 @@ import { LEFT_BUTTON } from './ui/inputTracker.ts';
 import { loadPreferences } from './prefs/preferences.ts';
 import { detectMobile, mobileModeFromValue, resolveMobile } from './ui/mobile.ts';
 import { bindSphere } from './ui/sphereBinding.ts';
+import { bindDepth } from './ui/depthPanel.ts';
 import { bindTouch } from './ui/touchBinding.ts';
 import { Panel } from './ui/panel.ts';
 import { fpsFrom, startBand, stepBand } from './perf/fpsBand.ts';
@@ -300,7 +301,9 @@ async function start(): Promise<void> {
   // and the prompt stays honest. See `describeChanges`.
   const cameraState = orchestrator.cameraState;
   if (params.has('torus') && params.get('torus') !== '0') cameraState.sphere.toggle('torus');
+  else if (params.get('sphere') === 'native') cameraState.sphere.toggle('native');
   else if (params.has('sphere') && params.get('sphere') !== '0') cameraState.sphere.toggle('sphere');
+  const refreshDepth = bindDepth(cameraState.sphere, params);
   bindSphere(canvas, cameraState.sphere);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
@@ -1121,7 +1124,8 @@ async function start(): Promise<void> {
 
     const tOrchestrator = performance.now();
     orchestrator.frame(frameInput);
-    // In immersive mode only the two surface views accept canvas gestures.
+    refreshDepth();
+    // In immersive mode only the surface views accept canvas gestures.
     canvas.toggleAttribute('data-sphere', cameraState.sphere.enabled);
     orchestratorMs += (performance.now() - tOrchestrator - orchestratorMs) * 0.1;
 

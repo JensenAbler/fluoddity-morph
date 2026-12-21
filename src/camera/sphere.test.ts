@@ -42,7 +42,7 @@ test('particles, trail map, display and capture use one projection block', () =>
   const pose = (b: ArrayBuffer): number[] => Array.from(new Float32Array(b,16,4));
   const flat = [1,-1,2,0];
   assert.deepEqual(pose(packCameraViewUniforms(v)), flat);
-  sphere.enabled = true;
+  sphere.toggle('native');
   sphere.turn(1.2, -0.32);
   sphere.magnify(1.4);
   const expected = [Math.sin(sphere.yaw),Math.cos(sphere.yaw),Math.sin(sphere.pitch),1.4*GLOBE_RADIUS].map(Math.fround);
@@ -80,9 +80,9 @@ test('surface switch changes the physics selector and keeps all camera passes in
   state.reset();
   assert.equal(sphere.pitch, tilt);
   check(-1);
-  sphere.toggle('sphere');
+  sphere.toggle('native');
   check(1);
-  sphere.toggle('sphere');
+  sphere.toggle('native');
   check(0);
   assert.deepEqual(state.pan, [-0.15, 0.4]);
   assert.equal(state.zoom, 1.2);
