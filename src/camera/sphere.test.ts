@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CameraState } from './cameraState.ts';
+import { GLOBE_RADIUS, SphereOrbit } from './sphere.ts';
+import { packCameraViewUniforms, packCamBrushUniforms, type CameraView } from './cameraUniforms.ts';
+import { NO_OVERLAYS, packFrameAssemblyUniforms } from '../assembler/assemblerUniforms.ts';
+import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
+
+test('globe camera is independent and never changes the saved flat view', () => {
+  const state = new CameraState({ pan: [0.21, -0.45], zoom: 2.5 });
+  const globe = state.sphere;
+  assert.equal(globe.enabled, false);
+  globe.advance(2);
+  assert.equal(globe.yaw, 0);
+  globe.enabled = true;
+  globe.advance(1);
+  assert.ok(globe.yaw > 0);
+  globe.held = true;
+  const frozen = globe.yaw;
+  globe.advance(1);
+  assert.equal(globe.yaw, frozen);
+  globe.held = false;
+  globe.turn(1, 4);
+  assert.equal(globe.pitch, Math.PI / 2);
+  globe.advance(1);
+  assert.equal(globe.yaw, frozen + 1);
+  globe.magnify(1000);
+  assert.equal(globe.zoom, 6);
+  globe.magnify(0.00001);
+  assert.equal(globe.zoom, 0.35);
+  state.reset();
+  assert.equal(globe.zoom, 1);
+  assert.equal(globe.spinning, true);
+  assert.equal(globe.yaw, 0);
+  assert.deepEqual(state.pan, [0.21, -0.45]);
+  assert.equal(state.zoom, 2.5);
+});
+
+test('particles, trail map, display and capture use one projection block', () => {
+  const sphere = new SphereOrbit();
+  const v: CameraView = {canvasSize:[512,1024], windowSize:[900,520], pan:[1,-1], zoom:2, sphere};
+  const pose = (b: ArrayBuffer): number[] => Array.from(new Float32Array(b,16,4));
+  const flat = [1,-1,2,0];
+  assert.deepEqual(pose(packCameraViewUniforms(v)), flat);
+  sphere.enabled = true;
+  sphere.turn(1.2, -0.32);
+  sphere.magnify(1.4);
+  const expected = [Math.sin(sphere.yaw),Math.cos(sphere.yaw),Math.sin(sphere.pitch),1.4*GLOBE_RADIUS].map(Math.fround);
+  assert.deepEqual(pose(packCameraViewUniforms(v)),expected);
+  assert.deepEqual(pose(packCamBrushUniforms(v,0)),expected);
+  assert.deepEqual(pose(packFrameAssemblyUniforms(v,DEFAULT_PREFERENCES,true,NO_OVERLAYS)),expected);
+  assert.deepEqual(pose(packFrameAssemblyUniforms(v,DEFAULT_PREFERENCES,false,{
+    ...NO_OVERLAYS, capture:{scale:[0.7,0.8],offset:[0.15,0.1]},
+  })),expected);
+  sphere.enabled = false;
+  assert.deepEqual(pose(packCamBrushUniforms(v,0)),flat);
+});

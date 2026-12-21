@@ -6,6 +6,7 @@
 // shows. That inverse is what puts the letterbox bars in the right place and
 // keeps zoom anchored, and it lives in common.wgsl -- not in this file.
 #include "common.wgsl"
+#include "sphere.wgsl"
 #include "fullscreenQuad.wgsl"
 
 // Turns the canvas's stored magnitude into a sensible starting exposure, so the
@@ -15,7 +16,7 @@ const CANVAS_GAIN: f32 = 24.0;
 
 struct CameraViewUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: reserved
+    camera     : vec4f,   // xy: pan   z: zoom   w: globe radius (sphere.wgsl)
     flags      : vec4f,   // reserved; TRAIL has no int state
 }
 
@@ -40,9 +41,28 @@ fn hsv2rgb(c: vec3f) -> vec3f {
     return c.z * mix(K.xxx, clamp(p - K.xxx, vec3f(0.0), vec3f(1.0)), c.y);
 }
 
+fn globe_trail(uv: vec2f) -> vec3f {
+    let v = textureSampleLevel(canvas_texture, canvas_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
+    return CANVAS_GAIN * hsv2rgb(vec3f(atan2(v.y, v.x) / 3.1415 / 2.0, 0.75, length(v)));
+}
+
+fn globe_trail_side(n: vec3f) -> vec3f {
+    let uv = globe_samples(n, u.camera);
+    return (globe_trail(uv.xy) + globe_trail(uv.zw)) * globe_light(n.z);
+}
+
 @fragment
 fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     let ndc = in.uv * 2.0 - 1.0;
+    if (u.camera.w > 0.0) {
+        let p = ndc / globe_scale(u.canvas_res.zw, u.camera.w);
+        let d2 = dot(p,p);
+        if (d2 > 1.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+        let z = sqrt(max(0.0, 1.0 - d2));
+        let near = globe_trail_side(vec3f(p, z));
+        let far = globe_trail_side(vec3f(p, -z));
+        return vec4f(near + far, 1.0);
+    }
     let canvas_uv = screen_ndc_to_canvas_uv(ndc, u.canvas_res.xy, u.canvas_res.zw,
                                             u.camera.xy, u.camera.z);
 

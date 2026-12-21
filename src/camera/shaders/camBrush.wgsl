@@ -15,6 +15,7 @@
 // step -- appearing broken exactly while paused, which is when you most want to
 // flip between the two and compare. Here, both toggles are immediate.
 #include "common.wgsl"
+#include "sphere.wgsl"
 
 // HOW MANY SLOTS RIDE THE APPEARANCE TABLE. Must equal `SLOT_COUNT` in
 // `sand/palette.ts`, which is the length of the ConfigData array and therefore
@@ -34,7 +35,7 @@ const MODE_SWATCH: i32   = 2;
 
 struct CamBrushUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: reserved
+    camera     : vec4f,   // xy: pan   z: zoom   w: globe radius (sphere.wgsl)
     // x: sprite_size   y: particle_alpha   zw: unused
     //
     // `z` HELD ONE COLOUR SENSITIVITY FOR THE WHOLE FRAME, taken from the
@@ -138,6 +139,7 @@ struct VsOut {
     // rather than re-read in the fragment stage because the entity buffer is
     // bound to the VERTEX stage only -- see the binding's note.
     @location(3) @interpolate(flat) config_index : i32,
+    @location(4) @interpolate(flat) light : f32,
 }
 
 // Rotate a local offset into the entity's velocity frame, so the sprite is
@@ -173,6 +175,7 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
         // Nothing is rasterized from this vertex anyway; this keeps the struct
         // fully written rather than leaving one field to whatever was there.
         dead.config_index = 0;
+        dead.light = 0.0;
         return dead;
     }
 
@@ -224,10 +227,20 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
     // ?camera=trail to ?camera=particles and watch whether the structure jumps.
     // ========================================================================
     var out : VsOut;
-    out.clip = vec4f(
-        world_to_screen_ndc(vertex_pos, u.canvas_res.xy, u.canvas_res.zw,
-                            u.camera.xy, u.camera.z),
-        0.0, 1.0);
+    out.light = 1.0;
+    if (u.camera.w > 0.0) {
+        // Project the centre, then expand the luminous sprite in screen
+        // space. Projecting its corners would flatten every dot at the rim.
+        let n = globe_position(world_to_uv(entity_pos, u.canvas_res.xy), u.camera);
+        let scale = globe_scale(u.canvas_res.zw, u.camera.w);
+        out.clip = vec4f((n.xy + offset * 0.90) * scale, 0.0, 1.0);
+        out.light = globe_light(n.z);
+    } else {
+        out.clip = vec4f(
+            world_to_screen_ndc(vertex_pos, u.canvas_res.xy, u.canvas_res.zw,
+                                u.camera.xy, u.camera.z),
+            0.0, 1.0);
+    }
     out.uv = corner;
     out.pos_vel = vec4f(entity_pos, entity_vel);
     out.col_params = e_col_params(e);
@@ -349,5 +362,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         rgb = mix(rgb, hsv2rgb(vec3f(behavior_hue, saturation * wash, 1.0)),
                   clamp(cohort_color_fade(), 0.0, 1.0));
     }
-    return vec4f(rgb * kernel * u.sprite.y * dim, 1.0);
+    return vec4f(rgb * kernel * u.sprite.y * dim * in.light, 1.0);
 }

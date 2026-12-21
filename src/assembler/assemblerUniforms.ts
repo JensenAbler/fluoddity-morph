@@ -22,7 +22,7 @@
  * into the shader.
  */
 
-import type { CameraView } from '../camera/cameraUniforms.ts';
+import { writeView, type CameraView } from '../camera/cameraUniforms.ts';
 import type { DisplayPreferences } from '../prefs/preferences.ts';
 
 /** `BloomDownsampleUniforms` -- 16 bytes. */
@@ -35,7 +35,7 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  * `FrameAssemblyUniforms` -- 128 bytes.
  *
  *   canvas_res : vec4f  (16)  offset 0    xy canvas, zw window
- *   camera     : vec4f  (16)  offset 16   xy pan, z zoom
+ *   camera     : vec4f  (16)  offset 16   xy pan, z zoom or sphere pose (see writeView)
  *   tone       : vec4f  (16)  offset 32   x bloom_intensity  y brightness
  *                                         z tonemap_softness w field_opacity
  *   reticle    : vec4f  (16)  offset 48   xy center  z radius  w draw angle
@@ -232,13 +232,7 @@ export function packFrameAssemblyUniforms(
 
   // canvas_res + camera: the SAME four values the camera pushed, so the
   // overlays land exactly where the image did (invariant 9).
-  f32[0] = view.canvasSize[0];
-  f32[1] = view.canvasSize[1];
-  f32[2] = view.windowSize[0];
-  f32[3] = view.windowSize[1];
-  f32[4] = view.pan[0];
-  f32[5] = view.pan[1];
-  f32[6] = view.zoom;
+  writeView(f32, view);
 
   // tone: x bloom_intensity, y brightness, z tonemap_softness, w field_opacity
   const bloomOn = prefs.bloomEnabled && prefs.bloomIntensity > 0.0 && bloomAvailable;

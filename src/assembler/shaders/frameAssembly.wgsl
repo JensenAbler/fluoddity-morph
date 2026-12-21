@@ -23,7 +23,7 @@
 
 struct FrameAssemblyUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: reserved
+    camera     : vec4f,   // xy: pan   z: zoom   w: globe radius
     // x: bloom_intensity   y: brightness   z: tonemap_softness   w: field_opacity
     tone       : vec4f,
     // xy: center (canvas uv)   z: radius   w: draw angle (the `fixed` arrow)
@@ -463,6 +463,24 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // In SCREEN uv throughout. `crop.xy` is the box's half-extent as a fraction
     // of the window and the box is centred, so the test is a single symmetric
     // distance from the middle -- which is why no origin needs to be passed.
+    // A thin, softly lit shell keeps the globe readable even between
+    // swarms. Use the full window coordinates so capture and preview agree.
+    // Keep the existing HDR bloom outside the silhouette.
+    if (u.camera.w > 0.0) {
+        let window_size = u.canvas_res.zw;
+        let diameter = max(1.0, min(window_size.x, window_size.y) * u.camera.w);
+        let p = (uv * 2.0 - 1.0) * window_size / diameter;
+        let r = length(p);
+        let pixel = 2.0 / diameter;
+        let inside_globe = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
+        let z = sqrt(max(0.0, 1.0 - r * r));
+        let side = clamp(0.5 + dot(p, vec2f(-0.31, 0.37)), 0.0, 1.0);
+        let tint = mix(vec3f(0.34, 0.25, 0.69), vec3f(0.35, 0.80, 1.0), side);
+        let edge = abs(r - 1.0);
+        let rim = 0.17 * exp(-edge / max(pixel, 0.0022)) + 0.045 * exp(-edge * 30.0);
+        let haze = inside_globe * (0.012 + 0.055 * pow(1.0 - z, 3.0) + 0.012 * side);
+        color += tint * (haze + rim * (0.53 + side)) * min(1.0, u.tone.y);
+    }
     if (u.crop.z > 0.0) {
         let from_center = abs(in.uv - vec2f(0.5));
         let half_extent = u.crop.xy;

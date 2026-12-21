@@ -1,3 +1,4 @@
+import { GLOBE_RADIUS, type SphereOrbit } from './sphere.ts';
 /**
  * Packing the camera passes' uniform buffers.
  *
@@ -40,6 +41,7 @@
 
 /** The view half of every camera uniform: sizes, pan and zoom. */
 export interface CameraView {
+  readonly sphere?: Readonly<SphereOrbit>;
   readonly canvasSize: readonly [number, number];
   readonly windowSize: readonly [number, number];
   readonly pan: readonly [number, number];
@@ -136,7 +138,7 @@ export const SPRITE_SIZE = 1.5;
 export const PARTICLE_ALPHA = 0.045;
 
 /** Write the 32-byte View block at offset 0. The one place that knows it. */
-function writeView(f32: Float32Array, view: CameraView): void {
+export function writeView(f32: Float32Array, view: CameraView): void {
   f32[0] = view.canvasSize[0];
   f32[1] = view.canvasSize[1];
   f32[2] = view.windowSize[0];
@@ -144,7 +146,16 @@ function writeView(f32: Float32Array, view: CameraView): void {
   f32[4] = view.pan[0];
   f32[5] = view.pan[1];
   f32[6] = view.zoom;
-  // f32[7] reserved
+  f32[7] = 0;
+  // Sphere mode reuses the planar camera block. Both camera pipelines and
+  // final composition receive the same transform, including during capture.
+  const orbit = view.sphere;
+  if (orbit?.enabled) {
+    f32[4] = Math.sin(orbit.yaw);
+    f32[5] = Math.cos(orbit.yaw);
+    f32[6] = Math.sin(orbit.pitch);
+    f32[7] = GLOBE_RADIUS * orbit.zoom;
+  }
 }
 
 /** Pack the TRAIL present pass's uniforms. */

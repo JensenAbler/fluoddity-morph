@@ -15,6 +15,7 @@
  * knowing the zoom. These conventions make both directly readable.
  */
 
+import { SphereOrbit } from './sphere.ts';
 import {
   type CanvasSize,
   type Vec2,
@@ -104,6 +105,7 @@ export function nextCameraMode(mode: CameraMode): CameraMode {
  * with mutation and awkward threaded immutably.
  */
 export class CameraState {
+  readonly sphere = new SphereOrbit();
   pan: Vec2 = [0.0, 0.0];
   zoom = 1.0;
   mode: CameraMode = 'particles';
@@ -122,6 +124,7 @@ export class CameraState {
    * Python; do not "fix" it into resetting all three fields.
    */
   reset(): void {
+    if (this.sphere.enabled) { this.sphere.reset(); return; }
     this.pan = [0.0, 0.0];
     this.zoom = 1.0;
   }

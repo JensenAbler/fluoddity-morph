@@ -1010,6 +1010,7 @@ export class Orchestrator implements CommandBus {
     // on, Evolve's clock runs only while the camera sees motion -- a still room
     // holds the evolution where it is. Null = motion is not in charge.
     const frameDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+    if (!this.paused) this.camera.state.sphere.advance(frameDt);
     const motionRate = this.paused ? null : (this.webcam?.stepEvolveRate(frameDt) ?? null);
     this.lastMotionRate = motionRate;
     if (this.evolver.running && !this.paused && motionRate !== 0) {
@@ -1191,6 +1192,7 @@ export class Orchestrator implements CommandBus {
       !letterSystem && this.paused &&
       !settling &&
       !fieldEdited &&
+      !this.camera.state.sphere.enabled &&
       settledViewMatches(this.settledView, currentView) &&
       // ...and the accumulator still actually holds it. A target resize drops
       // the texture, which is a rebuild rather than a camera move and so would
@@ -1270,7 +1272,7 @@ export class Orchestrator implements CommandBus {
     // Hoisted out of the sub-step loop: a shove is fixed for the whole frame,
     // and `shoveState` is the one place that decides whether there is one
     // (`orchestrator.py:294`).
-    const shove = shoveState(input, {
+    const shove = this.camera.state.sphere.enabled ? null : shoveState(input, {
       mouseMode: this.mouseMode,
       paused: this.paused,
       windowSize,
@@ -1319,7 +1321,7 @@ export class Orchestrator implements CommandBus {
       // samples are actually on the encoder -- this is the viewpoint the still
       // now depicts, and the next frame compares against it to decide whether
       // that picture is still of the right place.
-      this.settledView = settling ? currentView : null;
+      this.settledView = settling && !this.camera.state.sphere.enabled ? currentView : null;
     }
 
     // 4. THE PICK PASSES, IN BOTH BRANCHES.
@@ -1355,6 +1357,7 @@ export class Orchestrator implements CommandBus {
         windowSize,
         pan: this.camera.state.pan,
         zoom: this.camera.state.zoom,
+        sphere: this.camera.state.sphere,
       },
       this.prefs,
       letterSystem ? NO_OVERLAYS : this.overlayState(),
@@ -1449,6 +1452,7 @@ export class Orchestrator implements CommandBus {
           windowSize,
           pan: this.camera.state.pan,
           zoom: this.camera.state.zoom,
+          sphere: this.camera.state.sphere,
         },
         this.prefs,
         {
@@ -1458,8 +1462,8 @@ export class Orchestrator implements CommandBus {
           // preview and the crop box are all absent here by way of NO_OVERLAYS --
           // those are annotations about what the mouse is doing, and burning them
           // into the video would record the tool rather than the work.
-          showField: this.prefs.fieldAlwaysShow || this.mouseMode === 'walls',
-          showTrails: this.prefs.trailsAlwaysShow || this.mouseMode === 'trails',
+          showField: !this.camera.state.sphere.enabled && (this.prefs.fieldAlwaysShow || this.mouseMode === 'walls'),
+          showTrails: !this.camera.state.sphere.enabled && (this.prefs.trailsAlwaysShow || this.mouseMode === 'trails'),
           capture: {
             scale,
             offset: [(1 - scale[0]) / 2, (1 - scale[1]) / 2],
@@ -1627,6 +1631,20 @@ export class Orchestrator implements CommandBus {
    * mid-stroke.
    */
   private applyCanvasInput(state: InputState): void {
+    const globe = this.camera.state.sphere;
+    if (globe.enabled) {
+      this.pendingStroke = null;
+      this.strokePrevUv = null;
+      this.lineAnchor = null;
+      const keys = state.keysHeld;
+      const dx = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+      const dy = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+      const dz = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'));
+      const dt = Math.min(0.1, state.dt);
+      if (dx || dy) globe.turn(dx * dt, dy * dt);
+      if (dz) globe.magnify(ZOOM_PER_SECOND ** (dz * dt));
+      return;
+    }
     const canvasSize = this.system.canvasSize;
     const windowSize = this.surface.size();
 
@@ -1767,6 +1785,7 @@ export class Orchestrator implements CommandBus {
    * before the field exists.
    */
   private overlayState(): OverlayState {
+    if (this.camera.state.sphere.enabled) return { ...NO_OVERLAYS, crop: this.cropOverlay };
     const painting = layerForMouseMode(this.mouseMode);
     const shoving = this.mouseMode === 'shove';
 
@@ -3026,6 +3045,7 @@ export class Orchestrator implements CommandBus {
       }
 
       case 'confirmSelection': {
+        if (this.camera.state.sphere.enabled) return;
         // Only in Select mode: Enter while painting or shoving would adopt a
         // rule the user is not looking at, from a tool that has nothing to do
         // with selection.
@@ -3121,6 +3141,10 @@ export class Orchestrator implements CommandBus {
         this.archive.recordCommand('setMouseMode', `tool: ${command.mode}`);
         // Switching tools abandons any stroke in progress (Step 9), so
         // releasing the button over a different tool cannot resume painting.
+        if (this.camera.state.sphere.enabled) {
+          this.camera.state.sphere.enabled = false;
+          this.notify('Flat view restored for editing.');
+        }
         this.mouseMode = command.mode;
         // And it abandons a half-finished selection. The lit cohort is an aim
         // waiting for its confirming click, and only the Select tool can give it

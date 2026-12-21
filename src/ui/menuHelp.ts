@@ -180,6 +180,8 @@ export const MENU_HELP: Readonly<Record<string, string>> = {
   Walls: TOOL_HELP.walls,
   Trails: TOOL_HELP.trails,
 
+  'Sphere View':
+    'Wrap the live particles or trail map around a slowly turning globe. Drag to turn, tap to stop or resume spin, and pinch or scroll to zoom. Choose a tool to return to flat editing.',
   'Toggle Trail-Map View':
     'View the trails left behind by particles instead of the particles ' +
     'themselves. Hue indicates trail direction: Yellow-Green is up, Red is ' +

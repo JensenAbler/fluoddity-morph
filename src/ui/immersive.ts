@@ -31,7 +31,7 @@ const IDLE_MS = 2500;
 
 const STYLE = `
 body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]) { display: none !important; }
-body.${CLASS} > canvas { pointer-events: none !important; }
+body.${CLASS} > canvas:not([data-sphere]) { pointer-events: none !important; }
 [data-immersive-exit] {
   position: fixed; z-index: 1000; display: none;
   right: calc(env(safe-area-inset-right, 0px) + 12px);
@@ -142,8 +142,9 @@ export class Immersive {
     this.ensureBuilt();
     this.active = true;
     document.body.classList.add(CLASS);
-    window.addEventListener('pointermove', this.onActivity, { passive: true });
-    window.addEventListener('pointerdown', this.onActivity, { passive: true });
+    // Watch during capture so globe controls can consume the event at the canvas.
+    window.addEventListener('pointermove', this.onActivity, { capture: true, passive: true });
+    window.addEventListener('pointerdown', this.onActivity, { capture: true, passive: true });
     window.addEventListener('touchstart', this.onActivity, { passive: true });
     window.addEventListener('keydown', this.onKey, true);
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
@@ -199,7 +200,7 @@ export class Immersive {
     this.gestureArmed = true;
     // The events that carry user activation: a key, a mouse press (whose
     // activation is still live at pointerup), and the end of a touch.
-    window.addEventListener('pointerup', this.onGesture, { passive: true });
+    window.addEventListener('pointerup', this.onGesture, { capture: true, passive: true });
     window.addEventListener('touchend', this.onGesture, { passive: true });
     window.addEventListener('keydown', this.onGesture);
   }
@@ -207,7 +208,7 @@ export class Immersive {
   private disarmGesture(): void {
     if (!this.gestureArmed) return;
     this.gestureArmed = false;
-    window.removeEventListener('pointerup', this.onGesture);
+    window.removeEventListener('pointerup', this.onGesture, true);
     window.removeEventListener('touchend', this.onGesture);
     window.removeEventListener('keydown', this.onGesture);
   }
@@ -216,8 +217,8 @@ export class Immersive {
     if (!this.active) return;
     this.active = false;
     document.body.classList.remove(CLASS);
-    window.removeEventListener('pointermove', this.onActivity);
-    window.removeEventListener('pointerdown', this.onActivity);
+    window.removeEventListener('pointermove', this.onActivity, true);
+    window.removeEventListener('pointerdown', this.onActivity, true);
     window.removeEventListener('touchstart', this.onActivity);
     window.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);

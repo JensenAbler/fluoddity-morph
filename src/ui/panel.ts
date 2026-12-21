@@ -175,6 +175,7 @@ import {
 } from '../recorder/recordingSettings.ts';
 
 export interface PanelOptions {
+  readonly sphere?: { enabled: boolean };
   readonly bus: CommandBus;
   /** Where to mount the left (Project) panel. Defaults to a fixed container. */
   readonly leftContainer?: HTMLElement;
@@ -894,6 +895,15 @@ export class Panel {
       onToggleUi: () => {
         this.setHidden(!this.hiddenFlag);
       },
+      onToggleSphere: () => {
+        const globe = opts.sphere;
+        if (!globe) return;
+        globe.enabled = !globe.enabled;
+        this.toast.show(globe.enabled
+          ? 'Sphere View · Drag to turn, tap to toggle spin, pinch or scroll to zoom.'
+          : 'Flat view restored.');
+      },
+      isSphere: () => opts.sphere?.enabled ?? false,
       isUiHidden: () => this.hiddenFlag,
       onShowWelcome: () => {
         this.splash.show('welcome');

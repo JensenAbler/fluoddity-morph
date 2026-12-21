@@ -55,6 +55,7 @@ import { bindInput } from './ui/inputBinding.ts';
 import { LEFT_BUTTON } from './ui/inputTracker.ts';
 import { loadPreferences } from './prefs/preferences.ts';
 import { detectMobile, mobileModeFromValue, resolveMobile } from './ui/mobile.ts';
+import { bindSphere } from './ui/sphereBinding.ts';
 import { bindTouch } from './ui/touchBinding.ts';
 import { Panel } from './ui/panel.ts';
 import { fpsFrom, startBand, stepBand } from './perf/fpsBand.ts';
@@ -298,6 +299,8 @@ async function start(): Promise<void> {
   // mode already where `?trailmap` wanted it -- so no redundant row is offered
   // and the prompt stays honest. See `describeChanges`.
   const cameraState = orchestrator.cameraState;
+  cameraState.sphere.enabled = params.has('sphere') && params.get('sphere') !== '0';
+  bindSphere(canvas, cameraState.sphere);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
     if ((CAMERA_MODES as readonly string[]).includes(requestedMode)) {
@@ -477,6 +480,7 @@ async function start(): Promise<void> {
     ? null
     : new Panel({
         bus: orchestrator,
+        sphere: cameraState.sphere,
         // What a share image is captured from. The element this file already
         // holds, rather than one the panel looks up for itself -- see
         // `PanelOptions.canvas`.
@@ -1116,6 +1120,8 @@ async function start(): Promise<void> {
 
     const tOrchestrator = performance.now();
     orchestrator.frame(frameInput);
+    // In immersive mode only the globe accepts canvas gestures.
+    canvas.toggleAttribute('data-sphere', cameraState.sphere.enabled);
     orchestratorMs += (performance.now() - tOrchestrator - orchestratorMs) * 0.1;
 
     // --- the frame-rate counter ----------------------------------------------

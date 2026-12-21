@@ -60,6 +60,8 @@ import { Tooltip } from './tooltip.ts';
 import { MENU_HELP } from './menuHelp.ts';
 
 export interface MenuBarOptions {
+  readonly onToggleSphere?: () => void;
+  readonly isSphere?: () => boolean;
   readonly send: (command: Command) => void;
   readonly status: () => Status;
   /** Open the save dialog. Owned by the panel, since it outlives the menu. */
@@ -624,6 +626,9 @@ export class MenuBar {
         () => this.opts.send({ kind: 'toggleCameraMode' }),
         'M',
       );
+      if (this.opts.onToggleSphere) {
+        this.addItem(body, 'Sphere View', this.opts.onToggleSphere, '', this.opts.isSphere);
+      }
       this.addItem(body, 'Reset View', () => this.opts.send({ kind: 'resetCamera' }), 'Home');
       // Under Reset View because both discard editor state you did not save --
       // and SEPARATED from it, because Reset View is a keystroke you can take
