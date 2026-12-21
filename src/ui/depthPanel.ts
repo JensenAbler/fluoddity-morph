@@ -1,6 +1,7 @@
 import { CHARTS, CURVES, DEPTH_PRESETS, SOURCES, shuffleDepth, validMix, type DepthMix } from '../camera/depth.ts';
 import type { SphereOrbit } from '../camera/sphere.ts';
 import { parseDepthCode, type DepthLog } from '../telemetry/sphereDepth.ts';
+import { depthShareUrl, parseSharedSpeed, shareDepth } from './depthShare.ts';
 import './depthPanel.css';
 
 const STORAGE = 'fluoddity.sphere.mixes.v1';
@@ -16,7 +17,12 @@ function loadMixes(): Saved[] {
 }
 
 /** Bound once alongside orbit gestures. Never writes a save or a simulation preset. */
-export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: DepthLog): () => void {
+export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
+  readonly depthLog: DepthLog;
+  readonly preferences: { readonly physicsSteps: number };
+  applyReplaySpeed(steps: number): void;
+}): () => void {
+  const log = player.depthLog;
   const depth = orbit.depth;
   const saved = loadMixes();
   const id = params.get('depth');
@@ -40,6 +46,8 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
   } else if (orbit.dots && replay) {
     depth.apply(replay.mix);
     depth.bypass = replay.bypass;
+    const speed = parseSharedSpeed(params.get('speed'));
+    if (speed !== null) player.applyReplaySpeed(speed);
     log.record('replay');
   }
   if (params.has('nopanel')) return () => {};
@@ -77,6 +85,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
         <button data-more aria-expanded="false" aria-controls="depth-details">More controls</button>
         <button data-save>Save mix</button>
         <button data-remove hidden>Remove</button>
+        <button data-depth-share title="Share this mix at the current simulation speed">Share <span data-rate></span></button>
       </div>
       <div role="status" class="depth-status"></div>
       <div id="depth-details" hidden>
@@ -97,6 +106,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
   const controls = find('#depth-controls');
   const presets = find<HTMLSelectElement>('[data-depth-preset]');
   const status = find('.depth-status');
+  const rate = find('[data-rate]');
   const compare = find('[data-compare]');
   const undo = find<HTMLButtonElement>('[data-undo]');
   const more = find('[data-more]');
@@ -129,6 +139,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
     const same = (entry: { mix: DepthMix }) => (Object.keys(m) as (keyof DepthMix)[]).every(k => m[k] === entry.mix[k]);
     const idx = saved.findIndex(same);
     presets.value = idx >= 0 ? 'saved-' + idx : DEPTH_PRESETS.find(same)?.id ?? 'custom';
+    find('[data-save]').hidden = idx >= 0;
     find('[data-remove]').hidden = idx < 0;
     compare.setAttribute('aria-pressed', String(depth.bypass));
     compare.textContent = depth.bypass ? 'Show depth' : 'Surface only';
@@ -199,6 +210,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
     log.record('shuffle');
   };
   compare.onclick = () => {
+    status.textContent = '';
     depth.bypass = !depth.bypass;
     show();
     log.record('compare');
@@ -229,8 +241,13 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
       show();
     } catch { status.textContent = 'This browser could not store the mix.'; }
   }
+  find('[data-depth-share]').onclick = async () => {
+    const speed = player.preferences.physicsSteps;
+    const url = depthShareUrl(location, depth.mix, depth.bypass, speed);
+    status.textContent = '';
+    status.textContent = await shareDepth(url, speed);
+  };
   find('[data-save]').onclick = () => {
-    if (presets.value.startsWith('saved-')) { status.textContent = 'Already saved on this device.'; return; }
     const name = window.prompt('Name this depth mix', SOURCES[depth.mix.a]![0])?.trim();
     if (name) persist([...saved, { name: name.slice(0, 55), mix: { ...depth.mix } }]);
   };
@@ -249,6 +266,10 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, log: Dept
   // The immersive stylesheet hides the panel with all other controls.
   function refresh(): void {
     if (host.hidden === orbit.dots) host.hidden = !orbit.dots;
+    if (orbit.dots && depth.open) {
+      const label = player.preferences.physicsSteps + '×';
+      if (rate.textContent !== label) rate.textContent = label;
+    }
     if (orbit.dots && controls.hidden === depth.open) {
       controls.hidden = !depth.open;
       toggle.hidden = depth.open;

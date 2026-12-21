@@ -85,6 +85,14 @@
 }
 #sphere-depth output { width: 47px; text-align: right; font-variant-numeric: tabular-nums; color: #eeeef5; }
 #sphere-depth .depth-bottom button { background: transparent; border-color: transparent; color: #d3d3e1; }
+#sphere-depth .depth-bottom { flex-wrap: wrap; gap: 3px; }
+#sphere-depth .depth-bottom [data-depth-share] {
+  color: var(--pink);
+  border-color: #ffa3a844;
+  background-color: #ffa3a80c;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
 #sphere-depth [data-more] { margin-right: auto; padding-left: 2px; color: #afdaff; }
 #sphere-depth [data-more]::after { content: ' ＋'; }
 #sphere-depth [data-more][aria-expanded=true]::after { content: ' −'; }

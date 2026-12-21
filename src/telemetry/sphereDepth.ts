@@ -9,7 +9,7 @@ function fields(m: DepthMix): DepthMix {
   return { a, b, amount, second, gain, angle, curve, chart, size, perspective, solid };
 }
 
-function encode(m: DepthMix, bypass: boolean): string {
+export function encodeDepthCode(m: DepthMix, bypass: boolean): string {
   return ['v1', m.a, m.b, m.amount, m.second, m.gain, m.angle, m.curve,
     m.chart, m.size, m.perspective, Number(m.solid), Number(bypass)].join(',');
 }
@@ -32,8 +32,8 @@ export function sphereView(orbit: SphereOrbit) {
   if (!orbit.dots) return { surface, camera } as const;
   const { bypass } = orbit.depth;
   const mix = fields(orbit.depth.mix);
-  const code = encode(mix, bypass);
-  const preset = DEPTH_PRESETS.find(p => encode(p.mix, false) === encode(mix, false));
+  const code = encodeDepthCode(mix, bypass);
+  const preset = DEPTH_PRESETS.find(p => encodeDepthCode(p.mix, false) === encodeDepthCode(mix, false));
   return {
     surface, camera,
     depth: {

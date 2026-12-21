@@ -396,6 +396,9 @@ export class Orchestrator implements CommandBus {
 
   /** Editor state, distinct from anything saved with a project. */
   private prefs: Preferences;
+  // A shared mix can set the rate for this visit. Unrelated preference edits
+  // must still persist the viewer's original rate until they choose a new one.
+  private speedBeforeReplay: number | undefined;
 
   /**
    * The current project: configs + world + name + selection, as one immutable
@@ -445,7 +448,7 @@ export class Orchestrator implements CommandBus {
   // Record the scene at the action itself. snapshot() consumes the frame-rate
   // counters, so it must stay on its regular sample/feedback schedule.
   readonly depthLog = new DepthLog(this.telemetry, () => this.camera.state.sphere, () => ({
-    name: this.project.name, paused: this.paused,
+    name: this.project.name, paused: this.paused, physicsSteps: this.prefs.physicsSteps,
     frame: this.letters.system ? this.letters.frameCount : this.system.frameCount,
     particles: this.letters.system ? this.letters.entityCount : this.system.entityCount,
     trailsAvailable: !this.letters.isGuided,
@@ -3430,6 +3433,7 @@ export class Orchestrator implements CommandBus {
           command.value,
         );
         if (result.kind === 'prefs') {
+          if (command.setting.field === 'physicsSteps') this.speedBeforeReplay = undefined;
           this.adoptPreferences(result.prefs);
           return;
         }
@@ -3543,6 +3547,7 @@ export class Orchestrator implements CommandBus {
         //
         // The project is untouched: `rebuildSystem` carries it over, so a reset
         // that does rebuild keeps your unsaved edits.
+        this.speedBeforeReplay = undefined;
         this.adoptPreferences(DEFAULT_PREFERENCES);
         return;
 
@@ -4189,7 +4194,9 @@ export class Orchestrator implements CommandBus {
     // moves when a slider does, and `runFrame` would rebuild it 30 times a frame
     // for something the user touches once a session (see `setFieldStrengths`).
     this.system.setFieldStrengths(fieldStrengthsFor(this.prefs));
-    savePreferences(this.prefs);
+    savePreferences(this.speedBeforeReplay === undefined
+      ? this.prefs
+      : { ...this.prefs, physicsSteps: this.speedBeforeReplay });
     return needsRebuild ? this.rebuildSystem() : Promise.resolve();
   }
 
@@ -4673,6 +4680,12 @@ export class Orchestrator implements CommandBus {
     return (this.letters.system ?? this.system).canvasSize;
   }
 
+  /** Apply a validated link before the first frame, without changing local storage. */
+  applyReplaySpeed(steps: number): void {
+    this.speedBeforeReplay ??= this.prefs.physicsSteps;
+    this.prefs = withValue(this.prefs, 'physicsSteps', steps);
+  }
+
   /** Current preferences, for the panel to render. Immutable. */
   get preferences(): Preferences {
     return this.prefs;
@@ -4789,6 +4802,7 @@ export class Orchestrator implements CommandBus {
    * ordered explicitly rather than by luck -- see below.
    */
   async commitCalibration(worldSize: number, physicsSteps: number): Promise<void> {
+    this.speedBeforeReplay = undefined;
     const rebuild = this.adoptPreferences(
       Object.freeze({
         ...this.prefs,
