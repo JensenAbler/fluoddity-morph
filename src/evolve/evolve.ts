@@ -47,6 +47,7 @@ import { planPath23 } from './path23.js';
 import { planPath24 } from './path24.js';
 import { planPath25, passingTarget } from './path25.js';
 import { planPath26, target26 } from './path26.js';
+import { NONE, SPAN, planPath27, ride27, toward, type Path27, type Trip, type Turn } from './path27.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -231,6 +232,8 @@ export type SpeedMode = 'static' | 'fluid';
 /**
  * How the creature moves.
  *
+ *   path27   Path 26's ride, but each creature turns into its saved self around
+ *            the arrival, as far as a rehearsal says it can without stopping.
  *   path     Use one learned motion model to select a continuous route.
  *   path25   Use the previous shared model without cohort forecasting.
  *   path24   Use Path 24 to ease group stops, starts and changes of direction.
@@ -248,7 +251,20 @@ export type SpeedMode = 'static' | 'fluid';
  *          underneath, where the mutation hides the change, and breathe back
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
-export type MotionMode = 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
+export type MotionMode = 'path27' | 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
+
+/** The two current planners. They share fences, edges and cohort handling. */
+const current = (mode: MotionMode): boolean => mode === 'path' || mode === 'path27';
+/** Every mode whose route comes from a planner. */
+export const PLANNED: readonly MotionMode[] = ['path27', 'path', 'path25', 'path24', 'path23', 'tour22'];
+
+/**
+ * Path 27's question about a creature it is heading for: how much of the saved
+ * one can come back over its stand-in without anything stopping, and which way
+ * around? The app answers from a worker (`rehearsal.ts`). Unanswered in time
+ * means none.
+ */
+export type Rehearsal = (trip: Trip) => Turn | Promise<Turn>;
 
 export interface EvolveSettings {
   /** See `MotionMode`. */
@@ -639,14 +655,26 @@ export class Evolver {
     fromCohortColor: number;
     to: Attractor;
     u: number;
+    /** Path 27: the creature as saved, while `to` holds its stand-in. */
+    saved: Project;
+    /** Path 27: the rehearsal's answer, whenever it lands. */
+    answer: Turn | null;
+    /** Path 27: the answer in force. Null until the turn begins, then fixed. */
+    turn: Turn | null;
   } | null = null;
+  /** Path 27: the stand-in under the creature last arrived at. */
+  private standIn: Project | null = null;
+  /** Path 27: the way it was turned into, to be undone on departure. */
+  private lastOrder = 0;
+  /** Path 27: ask this about each creature ahead. Null keeps every stand-in. */
+  rehearsal: Rehearsal | null = null;
   // A single fence can span consecutive favorites. Time it from engagement,
   // independently of the route clock, and release it immediately on exit.
   private circleAge: number | null = null;
 
   /** 0 = manual/inactive, 2 = just outside the corners, 1 = final radius. */
   get pathCircle(): number {
-    if (!this.running || this.settings.motion !== 'path' || this.circleAge === null) return 0;
+    if (!this.running || !current(this.settings.motion) || this.circleAge === null) return 0;
     const t = Math.min(1, this.circleAge / 5);
     return 1 + (1 - t) ** 3 * (1 + 3 * t);
   }
@@ -996,7 +1024,7 @@ export class Evolver {
     {
       const c = origin.configs[0]!;
       this.legacyTwists =
-        (this.settings.motion === 'path' || this.settings.motion === 'path25' || this.settings.motion === 'path24' || this.settings.motion === 'path23' || this.settings.motion === 'tour22' || this.settings.motion === 'classic') &&
+        (PLANNED.includes(this.settings.motion) || this.settings.motion === 'classic') &&
         c.cohorts > 1 && c.mutationScale !== 0 && c.mutationSeed >= 0;
       this.hashHold = this.legacyTwists ? HASH_LANES.map(([gi, k]) => geneOf(origin, gi)[k]!) : null;
     }
@@ -1008,6 +1036,7 @@ export class Evolver {
     this.nextFocus();
     this.newLine(this.ruleSpread());
     this.leg = null;
+    this.standIn = null;
     this.circleAge = null;
     if (this.settings.motion === 'breathe') this.placeCenter(name ?? origin.name);
     this.running = true;
@@ -1289,8 +1318,24 @@ export class Evolver {
   private startLeg(to: Attractor, origin: Attractor | null): void {
     const here = origin?.project ?? this.current()!;
     const mode = this.settings.motion;
-    let path: Tour22Path | null = null;
-    if (mode === 'path' || mode === 'path25' || mode === 'path24' || mode === 'path23' || mode === 'tour22') {
+    const saved = to.project;
+    let path: Tour22Path | Path27 | null = null;
+    let trip: Trip | null = null;
+    if (mode === 'path27') {
+      try {
+        const seed = this.base!.configs[0]!.mutationSeed;
+        const from = origin && this.standIn ? this.standIn : here;
+        const ride = ride27(saved, seed, this.incomingSpeeds);
+        path = planPath27(from, here, ride, saved, this.incomingSpeeds, this.lastOrder);
+        if (path) {
+          to = { ...to, project: ride };
+          if (ride !== saved) trip = { from, shown: here, to: ride, saved, seed, starts: this.incomingSpeeds, departure: this.lastOrder };
+        }
+      } catch (error) {
+        path = null;
+        console.warn('Path 27 unavailable for this leg, using Classic', error);
+      }
+    } else if (PLANNED.includes(mode)) {
       try {
         const plan = mode === 'path' ? planPath26 : mode === 'path25' ? planPath25 : mode === 'path24' ? planPath24
           : mode === 'path23' ? planPath23 : planTour22;
@@ -1315,7 +1360,15 @@ export class Evolver {
       fromCohortColor: this.cohortColor,
       to,
       u: 0,
+      saved,
+      answer: null,
+      turn: null,
     };
+    if (trip && this.rehearsal) {
+      const leg = this.leg, answer = this.rehearsal(trip);
+      if ('share' in answer) leg.answer = answer;
+      else void answer.then((turn) => { leg.answer = turn; }, () => {});
+    }
     this.genes.forEach((g, i) => {
       g.own = null;
       g.offsetGoal = path ? g.x.map(() => 0) : this.offsetFor(i, this.lastSpread);
@@ -1351,7 +1404,12 @@ export class Evolver {
     const u = leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
     if (u >= 1) {
       // ARRIVED: every gene on the planned target, then straight on.
-      const arrived = leg.to;
+      let arrived = leg.to;
+      if (leg.mode === 'path27' && leg.path) {
+        this.standIn = leg.to.project;
+        this.lastOrder = leg.turn?.order ?? 0;
+        arrived = { ...arrived, project: toward(leg.to.project, leg.saved, leg.turn?.share ?? 0) };
+      } else this.standIn = null;
       this.arrived();
       this.legacyTwists = false;
       this.hashHold = null;
@@ -1375,7 +1433,7 @@ export class Evolver {
     // Tour 22 keeps a wrapping world continuous throughout the crossing.
     const destBoundary = leg.to.project.world.boundaryConditions;
     const wrap = leg.path && leg.fromBoundary === BC.WRAP && destBoundary === BC.WRAP;
-    if (leg.mode === 'path' || leg.mode === 'path25') {
+    if (current(leg.mode) || leg.mode === 'path25') {
       // Do not insert a center respawn between two working boundaries.
       // Only visit a saved reset mode very close to its own endpoint.
       const switchAt = destBoundary === BC.RESET ? 0.94 : leg.fromBoundary === BC.RESET ? 0.06 : 0.5;
@@ -1386,11 +1444,15 @@ export class Evolver {
     }
 
     const e = lingerEase(leg.u, leg.path ? s.tourLinger : s.linger);
-    const frame = leg.path?.at(e) ?? null;
+    const path27 = leg.mode === 'path27' ? leg.path as Path27 | null : null;
+    // One answer per arrival. It never changes under a turn in progress.
+    if (path27 && leg.turn === null && e > 1 - SPAN) leg.turn = leg.answer ?? NONE;
+    const turn = leg.turn ?? NONE;
+    const frame = (path27 ? path27.at(e, turn) : leg.path?.at(e)) ?? null;
     leg.frame = frame;
     const bump = Math.sin(Math.PI * e);
     this.discrete = e < 0.5 ? leg.fromDiscrete : discreteOf(leg.to.project);
-    const circle = leg.mode === 'path' && this.discrete.cohorts === 1 &&
+    const circle = current(leg.mode) && this.discrete.cohorts === 1 &&
       this.discrete.cohortFences && this.discrete.initialConditions === IC.GRID;
     this.circleAge = circle ? (this.circleAge === null ? 0 : this.circleAge + dt) : null;
     this.genes.forEach((g, i) => {
@@ -1398,6 +1460,11 @@ export class Evolver {
       // Retain the studio's separate mutation envelope for multi-cohort saves.
       if (frame && i !== MUTATION_GENE) {
         g.x = geneOf(frame, i);
+        g.v = g.x.map((x, k) => dt > 0 ? (x - (prev[i]![k] ?? x)) / dt : 0);
+        return;
+      }
+      if (path27 && i === MUTATION_GENE) {
+        g.x = [path27.mutation(e, turn)];
         g.v = g.x.map((x, k) => dt > 0 ? (x - (prev[i]![k] ?? x)) / dt : 0);
         return;
       }
@@ -1487,9 +1554,10 @@ export class Evolver {
       // Re-enter from the visible frame, never resume a stale route.
       this.base = this.current()!;
       this.leg = null;
+      this.standIn = null;
       this.circleAge = null;
     }
-    if (s.motion === 'path' || s.motion === 'path25' || s.motion === 'path24' || s.motion === 'path23' || s.motion === 'tour22' || s.motion === 'classic') return this.stepPath(dt);
+    if (PLANNED.includes(s.motion) || s.motion === 'classic') return this.stepPath(dt);
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it
@@ -1608,7 +1676,7 @@ export class Evolver {
     config['cohorts'] = this.discrete.cohorts;
     config['initialConditions'] = this.discrete.initialConditions;
     config['cohortFences'] = this.discrete.cohortFences &&
-      (this.settings.motion !== 'path' || this.discrete.cohorts === 1);
+      (!current(this.settings.motion) || this.discrete.cohorts === 1);
     config['colorByCohort'] = this.cohortColor > 0;
     config['mutationSeed'] =
       this.settings.motion === 'breathe'
@@ -1649,6 +1717,7 @@ export class Evolver {
     return {
       planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path26' : this.leg.mode) : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
+      share: this.leg?.mode === 'path27' ? this.leg.turn?.share ?? null : null,
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,
       a: this.pair?.a.name ?? '',

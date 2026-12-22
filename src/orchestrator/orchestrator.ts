@@ -173,6 +173,7 @@ import { Heat, dyingScore, heatConfig, heatWorld } from '../telemetry/heat.ts';
 import { ReversalGuard, guardConfig } from '../telemetry/reversalGuard.ts';
 import { PictureProbe } from '../telemetry/pictureProbe.ts';
 import { UiUsage } from '../telemetry/uiUsage.ts';
+import { workerRehearsal } from '../evolve/rehearsal.ts';
 import { HOME_CATEGORY, SEED_LIKES } from '../evolve/seedPool.ts';
 import {
   FAVORITES_CATEGORY,
@@ -281,7 +282,7 @@ export interface OrchestratorOptions {
    */
   readonly autoEvolve?: boolean;
   /** Compare one release for this visit without changing the saved pool. */
-  readonly pathVersion?: 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic';
+  readonly pathVersion?: 'path27' | 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic';
   /**
    * What to CALL the open project, whatever it was loaded from.
    *
@@ -907,6 +908,7 @@ export class Orchestrator implements CommandBus {
       webcam: opts.webcam ?? null,
     });
     if (opts.pathVersion) orchestrator.evolver.settings.motion = opts.pathVersion;
+    orchestrator.evolver.rehearsal = workerRehearsal();
     if (opts.motionFeedback) {
       try {
         orchestrator.motionTrace = new MotionTrace(opts.device);
