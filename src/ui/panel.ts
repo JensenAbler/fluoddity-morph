@@ -64,7 +64,7 @@ import { GateState } from './gateState.ts';
 import { showsSlider } from './gatedControl.ts';
 import { MenuBar } from './menuBar.ts';
 import { MorphPanel } from './morphPanel.ts';
-import { Immersive } from './immersive.ts';
+import { Immersive, type SoundSwitch } from './immersive.ts';
 import { ExploreMap } from './exploreMap.ts';
 import { MutationOverlay } from './mutationOverlay.ts';
 // The two button constants, so `touchDragButton` names them rather than
@@ -298,6 +298,8 @@ export interface PanelOptions {
    * builds no tab.
    */
   readonly webcam?: Webcam;
+  /** The live soundscape's switch, for the corner button and the bar. */
+  readonly sound?: SoundSwitch;
   /**
    * Write the strong-logging archive to a file.
    *
@@ -749,6 +751,7 @@ export class Panel {
       // back (5x physics, the default world size), like a first visit does.
     };
     this.morphPanel = new MorphPanel({ send, mobile: this.mobile });
+    if (opts.sound !== undefined) this.immersive.setSoundSwitch(opts.sound);
     this.immersive.setMarkHandler((mark, note, tappedAt) => {
       send({ kind: 'logMark', mark, tappedAt, ...(note !== undefined ? { note } : {}) });
       // Thumbs up is also a like: in Breathe mode it makes this the new center.
@@ -780,6 +783,7 @@ export class Panel {
       onImmersive: () => {
         this.toggleImmersive();
       },
+      ...(opts.sound !== undefined ? { sound: opts.sound } : {}),
       // Passed through rather than re-detected: `main.ts` resolves this once
       // and hands it down, so every part of the UI agrees about which layout it
       // is building. See `ui/mobile.ts`.

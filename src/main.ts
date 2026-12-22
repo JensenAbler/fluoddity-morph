@@ -33,6 +33,7 @@ import {
 } from './config/urlOptions.ts';
 import { PREFS, settingFor } from './ui/settingsSpec.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
+import { Soundscape } from './sound/soundscape.ts';
 import { Webcam } from './webcam/webcam.ts';
 import { STUDIO_CAMERA_STORAGE_KEY } from './webcam/webcamSettings.ts';
 import { RECORDING_FPS, driverAction } from './recorder/recordingSettings.ts';
@@ -248,6 +249,13 @@ async function start(): Promise<void> {
     // Governs ONE rule in there: whether a pick commits or only re-aims.
     mobile,
   });
+
+  // THE LIVE SOUNDSCAPE (src/sound). Silent, and free, until someone asks: the
+  // speaker button, `U`, or a link with `?sound`, which starts it on the first
+  // tap because no browser lets a page make noise before one.
+  const sound = new Soundscape(device);
+  orchestrator.sound = sound;
+  sound.arm(params.get('sound'));
 
   // --- `?uploadsaves`: send this browser's saves to the server ---------------
   // ONE-OFF AND OPT-IN. Jensen's saves live in his browser; to ship them to
@@ -528,6 +536,7 @@ async function start(): Promise<void> {
         },
         // Simulation > Camera Controls. See `PanelOptions.webcam`.
         webcam,
+        sound,
         // Video recording. Supplied HERE because this is the one place that
         // holds both halves -- the device to record with and the orchestrator to
         // attach the recorder to -- and because `CommandBus` deliberately admits
@@ -784,6 +793,7 @@ async function start(): Promise<void> {
     showControls: () => panel?.showControls(),
     toggleMorph: () => panel?.toggleMorph(),
     toggleImmersive: () => panel?.toggleImmersive(),
+    toggleSound: () => sound.toggle(),
     // Hands every touch pointer to `touchBinding.ts` below. False on the
     // desktop, where this file handles the pointer exactly as it always has.
     ignoreTouch: mobile,

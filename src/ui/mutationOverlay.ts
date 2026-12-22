@@ -31,7 +31,7 @@
  * edit; this guards against a refresh CLOBBERING one.
  */
 
-import { cornersIcon } from './immersive.ts';
+import { bindSoundButton, cornersIcon, type SoundSwitch } from './immersive.ts';
 import {
   type Command,
   type MouseMode,
@@ -79,6 +79,8 @@ export interface MutationOverlayOptions {
   readonly onToggleUi?: () => void;
   /** Full screen: hide all UI. The corners button beside the gear. */
   readonly onImmersive?: () => void;
+  /** The live soundscape's switch. Absent, the bar has no speaker button. */
+  readonly sound?: SoundSwitch;
   /**
    * Build the touch layout. Defaults to false, which is the desktop bar.
    *
@@ -140,6 +142,7 @@ export class MutationOverlay {
   private readonly gear: HTMLButtonElement;
   /** Full screen (hide all UI), beside the gear. */
   private readonly fullscreen: HTMLButtonElement;
+  private readonly soundButton: HTMLButtonElement | null = null;
   /** Evolve play/stop, beside the full-screen button. */
   private readonly evolve: HTMLButtonElement;
   /** Last evolve state painted, so the icon only redraws on a change. */
@@ -744,6 +747,21 @@ export class MutationOverlay {
       this.fullscreen.blur();
     });
 
+    // SOUND, beside full screen. It paints itself: the switch reports every
+    // change, including one made with `U` or refused by the browser.
+    if (opts.sound !== undefined) {
+      const { sound } = opts;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.style.cssText = GEAR_BUTTON_CSS;
+      bindSoundButton(button, sound, 14);
+      button.addEventListener('click', () => {
+        sound.toggle();
+        button.blur();
+      });
+      this.soundButton = button;
+    }
+
     // EVOLVE, beside full screen: start or stop auto-evolve without opening
     // the Evolve & Morph window. Gold while evolving -- this bar's meaning for
     // gold is "the toggle is engaged".
@@ -854,7 +872,9 @@ export class MutationOverlay {
       // freezes what the slider is changing, the other hides everything around
       // it. Both are fixed-width and centre against the two-line stack between
       // them, which is the arrangement the gear's own comment above describes.
-      top.append(this.pause, sliderGroup, this.gear, this.evolve, this.fullscreen);
+      top.append(this.pause, sliderGroup, this.gear, this.evolve);
+      if (this.soundButton !== null) top.append(this.soundButton);
+      top.append(this.fullscreen);
 
       const bottom = document.createElement('div');
       bottom.style.cssText = TOUCH_BAR_ROW_CSS;
@@ -879,6 +899,7 @@ export class MutationOverlay {
         this.tool,
         this.gear,
         this.evolve,
+        ...(this.soundButton !== null ? [this.soundButton] : []),
         this.fullscreen,
       );
     }

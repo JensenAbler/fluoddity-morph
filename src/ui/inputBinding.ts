@@ -69,6 +69,8 @@ export interface InputBindingOptions {
   readonly toggleMorph?: () => void;
   /** Handle the `toggleImmersive` local action -- `I`. Hide all UI. */
   readonly toggleImmersive?: () => void;
+  /** Handle the `toggleSound` local action -- `U`. The live soundscape. */
+  readonly toggleSound?: () => void;
   /** Defaults to `DEFAULT_HOTKEYS`; a parameter so a test or Step 10 can swap it. */
   readonly hotkeys?: readonly Hotkey[];
   /**
@@ -121,6 +123,7 @@ export function bindInput(opts: InputBindingOptions): {
     showControls,
     toggleMorph,
     toggleImmersive,
+    toggleSound,
   } =
     opts;
   const canvas = surface.canvas;
@@ -312,6 +315,9 @@ export function bindInput(opts: InputBindingOptions): {
           break;
         case 'toggleImmersive':
           toggleImmersive?.();
+          break;
+        case 'toggleSound':
+          toggleSound?.();
           break;
         default: {
           const unreachable: never = hit.local;

@@ -166,6 +166,7 @@ import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts'
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
 import { DepthLog, sphereView } from '../telemetry/sphereDepth.ts';
 import { MotionTrace } from '../telemetry/motionTrace.ts';
+import type { Soundscape } from '../sound/soundscape.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
 import { Heat, dyingScore, heatConfig, heatWorld } from '../telemetry/heat.ts';
@@ -459,6 +460,8 @@ export class Orchestrator implements CommandBus {
     } : undefined,
   }));
   private motionTrace?: MotionTrace;
+  /** The live soundscape. Listens after each submit; never feeds back. */
+  sound: Soundscape | null = null;
 
   /**
    * Which controls get used, to the same log. Gathering only -- see
@@ -1506,6 +1509,24 @@ export class Orchestrator implements CommandBus {
         if (!goal) return null;
         const { planner, route, w } = this.evolver.debug();
         return { project: this.project, goal, planner, route, phase: r4(w), leg: this.evolver.arrivals };
+      });
+    }
+
+    // THE EARS (src/sound). Not while paused: a still makes no sound. Not for
+    // Xenolex letters, which run on their own simulation.
+    if (this.sound !== null && !this.paused && !letterSystem) {
+      this.sound.observe({
+        system: this.system,
+        orbit: this.camera.state.sphere,
+        pan: this.camera.state.pan,
+        zoom: this.camera.state.zoom,
+        wraps: this.project.world.boundaryConditions === BC.WRAP,
+        sensitivity: this.appearanceSensitivity,
+        offset: this.appearanceOffset,
+        byCohort: config.colorByCohort ? 1 - this.cohortFade : 0,
+        steps: this.system.physicsSteps,
+        dt: frameDt,
+        arrivals: this.evolver.arrivals,
       });
     }
 

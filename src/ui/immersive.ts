@@ -84,6 +84,42 @@ export function cornersIcon(outward = true, size = 16): SVGSVGElement {
   return svg;
 }
 
+/** The live soundscape, as much of it as a button needs (`sound/soundscape.ts`). */
+export interface SoundSwitch {
+  toggle(): void;
+  /** Called at once with the present state, then on every change. */
+  onChange(watcher: (on: boolean) => void): void;
+}
+
+/** A loudspeaker, with waves when on and a stroke through it when off. */
+export function soundIcon(on: boolean, size = 16): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.style.display = 'block';
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M2 6v4h2.6L8 13V3L4.6 6z' + (on ? 'M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.4 3.8a6 6 0 0 1 0 8.4' : 'M11 6l4 4M15 6l-4 4'));
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.4');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+/** Keep a button's icon and label in step with the sound. */
+export function bindSoundButton(button: HTMLButtonElement, sound: SoundSwitch, size: number): void {
+  button.dataset['soundToggle'] = '';
+  sound.onChange((on) => {
+    button.replaceChildren(soundIcon(on, size));
+    button.title = on ? 'Turn the sound off (U)' : 'Hear the creatures (U)';
+    button.setAttribute('aria-label', on ? 'Turn the sound off' : 'Turn the sound on');
+    button.setAttribute('aria-pressed', String(on));
+  });
+}
+
 export class Immersive {
   private active = false;
   private exitButton: HTMLButtonElement | null = null;
@@ -96,6 +132,12 @@ export class Immersive {
    */
   setMarkHandler(handler: (mark: 'up' | 'down' | 'note', note?: string, tappedAt?: number) => void): void {
     this.onMark = handler;
+  }
+  private sound: SoundSwitch | null = null;
+
+  /** Show the soundscape's switch in the corner too. Set before first `enter`. */
+  setSoundSwitch(sound: SoundSwitch): void {
+    this.sound = sound;
   }
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onActivity = (): void => this.wake();
@@ -276,6 +318,19 @@ export class Immersive {
     if (this.onMark !== null) {
       const marks = document.createElement('div');
       marks.dataset['immersiveMarks'] = '';
+      if (this.sound !== null) {
+        const { sound } = this;
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.style.cssText = 'display:flex;align-items:center;justify-content:center';
+        bindSoundButton(sb, sound, 20);
+        sb.addEventListener('click', (e) => {
+          e.stopPropagation();
+          sound.toggle();
+          this.wake();
+        });
+        marks.append(sb);
+      }
       for (const [mark, glyph, label] of [
         ['up', '👍', 'This is good'],
         ['down', '👎', 'This is bad'],

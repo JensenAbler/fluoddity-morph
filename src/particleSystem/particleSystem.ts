@@ -1692,6 +1692,16 @@ export class ParticleSystem {
   }
 
   /**
+   * The config buffer, for the soundscape's read-only probe. Every slot holds
+   * the rule its cohort actually obeys (see configSlots.ts), once a frame that
+   * ran `recordRuleBake` has been submitted. Its identity changes with the
+   * cohort count, so ask each time.
+   */
+  configBufferForSound(): GPUBuffer {
+    return this.configBuffer;
+  }
+
+  /**
    * Set the frame counter directly.
    *
    * EXISTS FOR RESTORE, which must land on frame 1 rather than 0: frame 0 is the

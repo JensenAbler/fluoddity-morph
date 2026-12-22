@@ -78,6 +78,7 @@ check must reach before the first frame has to be here.
 | `?camera=trail\|particles` | Camera mode. **The mode toggle is a test** — see below |
 | `?zoom=<z>`, `?pan=<x>,<y>` | Camera transform, set before the first frame |
 | `?nopanel` | Suppress the Tweakpane panel |
+| `?sound` | Start the live soundscape on the first tap or key (`?sound=0` keeps it off). Otherwise the speaker button or `U`. See `src/sound/` |
 
 - **`?camera` is the flip test.** The two modes walk the same transform in
   opposite directions, so switching between them must not shift or mirror the

@@ -73,7 +73,8 @@ export type LocalAction =
   | 'showGuide'
   | 'showControls'
   | 'toggleMorph'
-  | 'toggleImmersive';
+  | 'toggleImmersive'
+  | 'toggleSound';
 
 /** One binding. Exactly one of `command`/`local` is set. */
 export interface Hotkey {
@@ -208,6 +209,8 @@ export const DEFAULT_HOTKEYS: readonly Hotkey[] = [
   // Full screen: hide ALL the UI, not just the panels. Local for `toggleUi`'s
   // reason. Escape or the corner button brings it back.
   { code: 'KeyI', local: 'toggleImmersive' },
+  // The live soundscape. A key press is also what lets a browser start audio.
+  { code: 'KeyU', local: 'toggleSound' },
   // Like: add what is on screen to the auto-evolve attractors. A Command,
   // since the attractor pool is the Orchestrator's.
   { code: 'KeyL', command: { kind: 'evolveLike' } },
