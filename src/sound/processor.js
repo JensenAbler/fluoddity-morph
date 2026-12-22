@@ -9,7 +9,8 @@
  *
  * Signal path: SynthEvolve's stereo Fourier pair carries the melody. The
  * neural voices, colour textures and stripes share its room and play behind
- * it. Events shape the sustained tone without triggering one-shot sounds.
+ * it. A second gated pair plays octave runs. Individual particle firings
+ * punctuate them, while larger changes swell the sustained tone.
  *
  * WHAT KEEPS IT KIND TO EARS. The first soundtrack for this piece had steady
  * tones between 3 and 5 kHz, and Jensen heard fingernails on a chalkboard. So
@@ -271,6 +272,57 @@ class Room {
   }
 }
 
+// Both oscillator pairs read the same evolving stereo shape.
+function waveAt(old, next, fade, phase, offset) {
+  const pos = phase * WAVE, i = pos | 0, j = (i + 1) % WAVE, frac = pos - i;
+  const a = old[offset + i] + (old[offset + j] - old[offset + i]) * frac;
+  const b = next[offset + i] + (next[offset + j] - next[offset + i]) * frac;
+  return a + (b - a) * fade;
+}
+
+// Clock the notes on the audio thread. A new probe can bend a sounding
+// pitch, but it cannot retrigger a step or cut its gate short.
+class Arpeggio {
+  constructor() {
+    this.control = null;
+    this.pattern = ''; this.index = 0; this.octaves = 0;
+    this.phase = 0; this.ratio = 1; this.age = 0; this.length = 0; this.gate = 0;
+  }
+
+  next(hz, phase) {
+    const { pattern, octaves, division, gate } = this.control;
+    if (pattern !== this.pattern || octaves !== this.octaves) {
+      this.index = 0;
+      this.pattern = pattern; this.octaves = octaves;
+    }
+    const period = pattern === 'updown' ? 2 * (octaves - 1) : octaves;
+    if (pattern === 'scatter') {
+      // Choose a different octave on every step.
+      this.index = (this.index + 1 + Math.floor(chance() * (octaves - 1))) % octaves;
+    }
+    const note = pattern === 'down' ? octaves - 1 - this.index
+      : pattern === 'updown' ? Math.min(this.index, period - this.index) : this.index;
+    if (pattern !== 'scatter') this.index = (this.index + 1) % period;
+    // Shift the whole run by octaves to leave space for the fifth harmonic.
+    const top = Math.floor(Math.log2(440 / hz));
+    this.ratio = 2 ** (top + note - octaves + 1);
+    this.phase = phase;
+    this.age = 0;
+    this.length = Math.round(2 * sampleRate / division);
+    this.gate = Math.round(this.length * gate);
+  }
+
+  run(hz, step, phase) {
+    if (!this.control || !hz) return 0;
+    if (this.age >= this.length) this.next(hz, phase);
+    this.phase = (this.phase + Math.min(500 / sampleRate, step * this.ratio)) % 1;
+    const n = this.age++;
+    if (n >= this.gate) return 0;
+    const edge = Math.min(1, n / (.012 * sampleRate), (this.gate - n) / (.024 * sampleRate));
+    return edge * edge * (3 - 2 * edge);
+  }
+}
+
 class Soundscape extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -305,6 +357,9 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadNew = new Float32Array(2 * WAVE);
     this.leadFade = 1; this.cutoff = 1000; this.cutoffTo = 1000;
     this.leadL = new Filter(); this.leadR = new Filter();
+    this.arp = new Arpeggio();
+    this.grainPhase = 0; this.grainAge = 1; this.grainStep = 0;
+    this.grainL = 0; this.grainR = 0; this.rising = false;
     this.swell = 0; this.impulse = 0;
     // body: the first modes of a hollow sphere, the shape he put it on
     this.bodyHz = 58; this.bodyTo = 58;
@@ -326,6 +381,16 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadTo = lead.hz;
     this.cutoffTo = lead.cutoff;
     this.leadLevel = lead.level;
+    this.arp.control = lead.arp;
+    if (m.grain && this.grainAge >= .22) {
+      // The original glass grain and bent chirp, at most one at a time.
+      const g = m.grain, pan = (.9 * g.pan + 1) * Math.PI / 4;
+      this.grainPhase = this.grainAge = 0;
+      this.rising = g.rising;
+      this.grainStep = g.hz * (g.rising ? 1 : .5) / sampleRate;
+      this.grainL = .108 * g.level * Math.cos(pan);
+      this.grainR = .108 * g.level * Math.sin(pan);
+    }
     for (let i = 0; i < 2 * WAVE; i++) {
       this.leadOld[i] += (this.leadNew[i] - this.leadOld[i]) * this.leadFade;
       this.leadNew[i] = lead.wave[i];
@@ -398,7 +463,7 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadL.set(cutoff, 1); this.leadR.set(cutoff, 1);
     const pulse = sine(this.modPhase);
     const step = this.leadHz * (1 + this.mod[2] * pulse) / sampleRate;
-    const gain = heard * this.leadLevel * 0.155 * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
+    const gain = heard * this.leadLevel * 0.13 * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
     const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
@@ -466,18 +531,13 @@ class Soundscape extends AudioWorkletProcessor {
 
       // The same evolving shape heard directly, X left and Y right. Glide
       // between tables at the current phase, even across a creature arrival.
+      const arp = this.arp;
+      const gate = arp.run(this.leadHz, step, this.leadPhase);
       this.leadPhase = (this.leadPhase + step) % 1;
-      const pos = this.leadPhase * WAVE;
-      const i = pos | 0, j = (i + 1) % WAVE, frac = pos - i;
       const old = this.leadOld, next = this.leadNew;
-      this.leadFade = Math.min(1, this.leadFade + 1 / (0.08 * sampleRate));
-      const fade = this.leadFade;
-      const ox = old[i] + (old[j] - old[i]) * frac;
-      const nx = next[i] + (next[j] - next[i]) * frac;
-      const oy = old[WAVE + i] + (old[WAVE + j] - old[WAVE + i]) * frac;
-      const ny = next[WAVE + i] + (next[WAVE + j] - next[WAVE + i]) * frac;
-      this.leadL.run(ox + (nx - ox) * fade);
-      this.leadR.run(oy + (ny - oy) * fade);
+      const fade = this.leadFade = Math.min(1, this.leadFade + 1 / (0.08 * sampleRate));
+      this.leadL.run(waveAt(old, next, fade, this.leadPhase, 0));
+      this.leadR.run(waveAt(old, next, fade, this.leadPhase, WAVE));
       this.leadGain += gainStep;
       const x = this.leadL.low * this.leadGain, y = this.leadR.low * this.leadGain;
 
@@ -485,6 +545,24 @@ class Soundscape extends AudioWorkletProcessor {
       l = l * BACKGROUND + x; r = r * BACKGROUND + y;
       kl *= BACKGROUND; kr *= BACKGROUND;
       sl = sl * BACKGROUND + x * 0.14; sr = sr * BACKGROUND + y * 0.14;
+
+      if (gate > 0) {
+        const level = gate * this.leadGain * .88;
+        const ax = waveAt(old, next, fade, arp.phase, 0) * level;
+        const ay = waveAt(old, next, fade, arp.phase, WAVE) * level;
+        l += ax; r += ay; sl += ax * .23; sr += ay * .23;
+      }
+
+      if (this.grainAge < .22) {
+        const t = this.grainAge, bend = Math.exp(-t * 42);
+        this.grainAge += 1 / sampleRate;
+        this.grainPhase += this.grainStep * (this.rising ? 1 : 1 + .52 * bend);
+        const p = this.grainPhase;
+        const tone = sine(p) + (this.rising ? .14 * sine(2.32 * p) : .18 * sine(2 * p));
+        const drop = tone * Math.min(1, t * 500) * Math.exp(-t * (this.rising ? 15 : 24)) * (1 - t / .22);
+        const gl = drop * this.grainL, gr = drop * this.grainR;
+        l += gl; r += gr; sl += gl * .4; sr += gr * .4;
+      }
 
       // --- master
       this.top[0].run(l); this.top[1].run(r);

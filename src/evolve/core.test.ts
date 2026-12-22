@@ -45,7 +45,7 @@ test('Flies is known by its rule, and judged on what it does out of a clump', ()
   assert.ok(z[TRAITS.indexOf('still')]! < 0);
 });
 
-test('everything falls in fast forward, and the creature comes out exactly as saved', () => {
+test('gravity releases at 1x, the creature stays fast and the next crossing eases down', () => {
   const ev = evolver();
   play(ev, () => ev.core !== null);
   const beforePull = ev.current()!.configs[0]!.globalForceMult;
@@ -55,7 +55,7 @@ test('everything falls in fast forward, and the creature comes out exactly as sa
   assert.ok(falling.gravityStrafe > .3);
   assert.equal(falling.globalForceMult, beforePull); // damping is local in the shader
   assert.ok(ev.core!.quiet < .03);
-  assert.equal(ev.steps, FAST);
+  assert.equal(ev.steps, 1);
   assert.notEqual(ev.subject?.name, 'Flies');
 
   const out = play(ev, () => ev.core!.phase === 'emerge').configs[0]!;
@@ -64,11 +64,11 @@ test('everything falls in fast forward, and the creature comes out exactly as sa
   for (const k of ['globalForceMult', 'drag', 'strafePower', 'axialForce', 'lateralForce', 'sensorGain', 'sensorAngle', 'sensorDistance', 'cohorts', 'colorOffset'] as const) {
     assert.equal(out[k], flies.configs[0]![k], k);
   }
-  assert.equal(ev.steps, FAST);
+  assert.equal(ev.steps, 1);
   assert.equal(ev.subject?.name, 'Flies');
 
   play(ev, () => ev.core!.phase === 'stay' && ev.core!.clock > 4.1);
-  assert.equal(ev.steps, 1);
+  assert.equal(ev.steps, FAST);
   const before = ev.arrivals;
   play(ev, () => ev.arrivals > before);
   // The next leg is an ordinary crossing that starts from the creature on screen.
@@ -78,6 +78,28 @@ test('everything falls in fast forward, and the creature comes out exactly as sa
   assert.equal(next.radialGravity, false);
   // It is still the creature on screen for the first part of that leg, so a thumb is about it.
   assert.equal(ev.subject?.name, 'Flies');
+  assert.equal(ev.stepsFor(1), FAST);
+  const rates = Array.from({ length: 4 }, () => {
+    let ticks = 0;
+    for (let i = 0; i < 60; i++) {
+      ev.step(1 / 60);
+      ticks += ev.stepsFor(1);
+    }
+    return ticks / 60;
+  });
+  assert.ok(rates[0]! > FAST - .7 && rates[3]! < 1.7);
+  assert.ok(rates.every((v, i) => !i || v < rates[i - 1]!));
+  assert.equal(ev.steps, 1);
+  assert.equal(ev.stepsFor(3), 3);
+});
+
+test('stopping during departure immediately restores the selected speed', () => {
+  const ev = evolver();
+  play(ev, () => ev.core?.phase === 'stay');
+  play(ev, () => !ev.core);
+  assert.equal(ev.stepsFor(1), FAST);
+  ev.stop();
+  assert.equal(ev.stepsFor(1), 1);
 });
 
 test('without a reading the fall estimates distance, and stopping halfway takes the pull away', () => {
@@ -128,7 +150,9 @@ test('the physical pull starts at zero and takes four seconds to build', () => {
       ran = c.steps(1, FAST);
       // Decode the actual WGSL gravity, including the zero knee.
       const perTick = c.pull <= .05 ? 0 : .005 * 10 ** (4 * (c.pull - 1)) / view.sqrtWorldSize;
-      rates.push(perTick * ran * fps);
+      assert.equal(ran, 1);
+      const scale = c.field(camera(), [512, 1024], true)!.pullScale!;
+      rates.push(perTick * scale * ran * fps);
     }
     const max = rates.at(-1)!;
     assert.ok(max > .48 && max < .51);
@@ -136,11 +160,13 @@ test('the physical pull starts at zero and takes four seconds to build', () => {
     assert.ok(Math.abs(rates[2 * fps - 1]! / max - .5) < 1e-5);
     assert.ok(rates.every((v, i) => !i || v >= rates[i - 1]! - 1e-8));
     c.step(1 / fps, ran, { ...view, gathered: .96 });
-    assert.ok(c.pull > 0 && c.pull < 1);
+    const scale = c.field(camera(), [512, 1024], true)!.pullScale!;
+    const braked = .005 * 10 ** (4 * (c.pull - 1)) / view.sqrtWorldSize * scale * fps;
+    assert.ok(braked > 0 && braked < .6 * max);
   }
 });
 
-test('release on the first sufficient sample, even before the speed ramp finishes', () => {
+test('release on the first sufficient sample, before the speed ramp starts', () => {
   const small = new Core(280, 10, .15), large = new Core(280, 10, .85);
   const v = { steps: 1, sqrtWorldSize: 1, gathered: .149 };
   for (const c of [small, large]) {
@@ -162,7 +188,7 @@ test('release on the first sufficient sample, even before the speed ramp finishe
   assert.equal(ready.steps(1, FAST), 1);
 });
 
-test('playback eases all the way back to the selected rate, even with a short stay', () => {
+test('playback holds for a second after release and rises across formation into a short stay', () => {
   for (const [own, fast] of [[1, 8], [2, 3], [4, 8], [8, 8], [12, 8]] as const) {
     const c = new Core(280, 1);
     const view = { steps: own, sqrtWorldSize: 1, gathered: 0 };
@@ -173,20 +199,20 @@ test('playback eases all the way back to the selected rate, even with a short st
       assert.ok(Number.isInteger(steps) && steps >= own && steps <= Math.max(own, fast));
       return steps;
     };
-    for (let i = 0; i < 270; i++) advance();
-    assert.equal(c.steps(own, fast), Math.max(own, fast));
+    for (let i = 0; i < 270; i++) assert.equal(advance(), own);
     view.gathered = 1;
-    for (let i = 0; i < 300 && c.phase !== 'stay'; i++) advance();
-    assert.equal(c.phase, 'stay');
+    for (let i = 0; i <= 60; i++) assert.equal(advance(), own);
     const rates = Array.from({ length: 4 }, () => Array.from({ length: 60 }, advance)
       .reduce((a, b) => a + b, 0) / 60);
     if (own < fast) {
-      assert.ok(rates.every((v, i) => v > own && (!i || v < rates[i - 1]!)));
-      assert.ok(rates[0]! > fast - .1 * (fast - own));
-      assert.ok(rates[3]! < own + .1 * (fast - own));
+      assert.ok(rates.every((v, i) => v > own && (!i || v > rates[i - 1]!)));
+      assert.ok(rates[0]! < own + .1 * (fast - own));
+      assert.ok(rates[3]! > fast - .1 * (fast - own));
     }
-    for (let i = 0; i < 80; i++) assert.equal(advance(), own);
+    for (let i = 0; i < 650 && c.phase !== 'done'; i++) assert.equal(advance(), Math.max(own, fast));
     assert.equal(c.phase, 'done');
+    assert.equal(c.depart(.3, .36, own, fast), true);
+    assert.equal(c.steps(own, fast), own);
   }
 });
 
@@ -256,9 +282,9 @@ test('particles approaching the source soften the pull without triggering a prem
   const c = new Core(300, 20, .35);
   const v = { steps: 1, sqrtWorldSize: 1, gathered: 0, nearby: 0 };
   for (let i = 0; i < 250; i++) c.step(1 / 60, c.steps(1, FAST), v);
-  const pull = c.pull;
+  const pull = c.pull * c.field(camera(), [512, 1024], true)!.pullScale!;
   assert.equal(c.step(1 / 60, FAST, { ...v, nearby: .6 }), false);
-  assert.ok(c.pull > 0 && c.pull < pull);
+  assert.ok(c.pull > 0 && c.pull * c.field(camera(), [512, 1024], true)!.pullScale! < pull);
   assert.equal(c.step(1 / 60, FAST, { ...v, gathered: .35, nearby: .6 }), true);
   assert.equal(c.pull, 0);
 });

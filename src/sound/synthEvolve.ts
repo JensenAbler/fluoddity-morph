@@ -36,6 +36,7 @@ export interface Lead {
   hz: number;
   cutoff: number;
   level: number;
+  arp: Arpeggio;
 }
 
 const PERIOD = 256;
@@ -109,12 +110,19 @@ type Colour = { cutoff: number; decay: number; air: number; spread: number };
 type Modulation = { rate: number; tremolo: number; vibrato: number };
 type Pattern = 'up' | 'down' | 'updown' | 'scatter';
 const patterns = ['up', 'down', 'updown', 'scatter'] as const;
+interface Arpeggio {
+  pattern: Pattern;
+  octaves: number;
+  /** Steps per four-beat measure at 120 BPM, and the sounding fraction of a step. */
+  division: number;
+  gate: number;
+}
 
 export class SynthEvolve {
   private readonly shape: Layer<Shape>;
   private readonly colour: Layer<Colour>;
   private readonly mod: Layer<Modulation>;
-  private readonly phrase: Layer<Pattern>;
+  private readonly phrase: Layer<Arpeggio>;
   private beat = 0;
   private blend = 0;
   private momentum = 0;
@@ -154,7 +162,16 @@ export class SynthEvolve {
       return { rate: between(slow, fast), tremolo: mode === modes[3] ? 0 : depth,
         vibrato: mode === modes[3] ? depth * 0.14 : 0 };
     }, () => between(15, 25));
-    this.phrase = new Layer<Pattern>(() => pick(patterns), () => between(8, 15));
+    // The climb, descent, wave and scatter in SynthEvolve's grammar.
+    // Leave enough space between the shortest notes to hear the particles.
+    this.phrase = new Layer<Arpeggio>(previous => {
+      const pattern = pick(patterns.filter(p => p !== previous?.pattern));
+      const octaves = pick([3, 4]);
+      const division = pattern === 'scatter' ? between(10, 16)
+        : pattern === 'updown' ? between(5, 10) : between(4, 8);
+      const gate = pattern === 'scatter' ? between(.4, .62) : between(.58, .88);
+      return { pattern, octaves, division, gate };
+    }, () => between(6, 12));
   }
 
   /** A new creature gives evolution momentum without restarting a cycle. */
@@ -194,7 +211,7 @@ export class SynthEvolve {
     this.modulation[1] = mix(m.from.tremolo, m.to.tremolo, w) * active;
     this.modulation[2] = mix(m.from.vibrato, m.to.vibrato, w) * active;
 
-    this.blend = this.phrase.advance(elapsed);
+    this.blend = this.phrase.advance(dt * (.55 + 1.15 * this.activity));
     this.beat = (this.beat + dt * active * (0.12 + 0.32 * this.activity)) % 1;
   }
 
@@ -208,8 +225,14 @@ export class SynthEvolve {
     axis(wave, PERIOD, a.y, b.y, a.phase, b.phase, this.morph, this.timbre.rolloff);
     const base = this.root * 2 ** (bend / 12);
     const hz = base <= 270 ? base : 270 + 90 * (1 - Math.exp(-(base - 270) / 90));
+    const { from, to } = this.phrase;
     return {
       wave, hz,
+      arp: {
+        pattern: from.pattern, octaves: from.octaves,
+        division: Math.round(mix(from.division, to.division, this.blend) * (.82 + .36 * this.activity)),
+        gate: mix(from.gate, to.gate, this.blend),
+      },
       cutoff: this.timbre.cutoff * (0.85 + 0.65 * response),
       level: Math.sqrt(unit(motion + 0.35 * response)),
     };
@@ -231,7 +254,7 @@ export class SynthEvolve {
       const phase = pattern === 'updown' ? Math.min(this.beat, 1 - this.beat) : this.beat;
       return (0.5 + 0.5 * Math.cos(TAU * (phase - offset * direction))) ** 5;
     };
-    const pulse = mix(sweep(this.phrase.from), sweep(this.phrase.to), this.blend);
+    const pulse = mix(sweep(this.phrase.from.pattern), sweep(this.phrase.to.pattern), this.blend);
     return 1 + this.activity * (0.56 * focus + 1.15 * pulse - 0.32);
   }
 }

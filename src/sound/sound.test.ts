@@ -179,6 +179,16 @@ function reading(signal: number, speed = 0.001, wobble = 1): Float32Array {
   return r;
 }
 
+test('a burst gets one spatial grain and rests before the next, even with every particle firing', () => {
+  const scene = new Scene(dice(82));
+  assert.equal(scene.hear(reading(0), look, 0, .05).grain, null);
+  assert.equal(scene.hear(reading(3), look, .05, .05).grain?.rising, true);
+  assert.equal(scene.hear(reading(0), look, .1, .05).grain, null);
+  assert.equal(scene.hear(reading(3), look, .15, .05).grain, null);
+  assert.equal(scene.hear(reading(0), look, 1, .05).grain?.rising, false);
+  assert.equal(scene.hear(reading(3, 0), look, 2, .05).grain, null);
+});
+
 test('one colour taking over from another is an event, once', () => {
   const scene = new Scene(dice());
   const seen: string[] = [];
@@ -277,8 +287,9 @@ test('SynthEvolve leads both ears during bursts and stays phase locked across ar
   const scene = new Scene(dice(59));
   const flower = new SynthEvolve(() => 0.7);
   flower.advance(0, 0, 0, 0);
-  // Hold the standalone 5:4 shape still while the background changes.
+  // Isolate the sustained 5:4 pair while the background changes.
   const lead = flower.lead(1, 0, 1);
+  lead.arp.gate = 0;
   assert.equal(lead.hz, 110);
   const left = new Float32Array(128), right = new Float32Array(128);
   const tones = [5 * lead.hz, 4 * lead.hz];
@@ -305,6 +316,46 @@ test('SynthEvolve leads both ears during bursts and stays phase locked across ar
   for (let ear = 0; ear < 2; ear++) {
     const fraction = 2 * (re[ear]! ** 2 + im[ear]! ** 2) / (48000 * power[ear]!);
     assert.ok(fraction > 0.8, `ear ${ear}: lead tone holds ${fraction} of output power`);
+  }
+});
+
+test('the audio output plays distinct gated octaves on both axes, without waiting for screen updates', async () => {
+  const machine = await synth();
+  const scene = new Scene(dice(11));
+  const m = scene.hear(reading(1), look, 0, .05);
+  const flower = new SynthEvolve(() => .7);
+  flower.advance(0, 0, 0, 0);
+  m.lead = flower.lead(1, 0, 1);
+  m.modulation.fill(0);
+  const channels = [new Float32Array(128), new Float32Array(128)];
+  // 110 Hz root, 5:4 shape. Over one up/down cycle the upper notes
+  // should be audible for 200 ms each, with a gap before the next note.
+  m.lead.arp = { pattern: 'updown', octaves: 3, division: 8, gate: .8 };
+  const signal = [new Float32Array(96000), new Float32Array(96000)];
+  for (let block = 0; block < 750; block++) {
+    if (block % 133 === 0) machine.port.onmessage({ data: m });
+    machine.process(null, [channels]);
+    for (let ear = 0; ear < 2; ear++) signal[ear]!.set(channels[ear]!, block * 128);
+  }
+  for (const [ear, root] of [550, 440].entries()) {
+    const tone = (step: number, hz: number, start: number, count: number): number => {
+      let re = 0, im = 0;
+      for (let i = 0; i < count; i++) {
+        const v = signal[ear]![48000 + step * 12000 + start + i]!;
+        const a = 2 * Math.PI * hz * i / 48000;
+        re += v * Math.cos(a); im += v * Math.sin(a);
+      }
+      return 2 * Math.hypot(re, im) / count;
+    };
+    for (const [step, multiple] of [1, 2, 4, 2].entries()) {
+      const hz = root * multiple;
+      const amplitude = tone(step, hz, 2400, 4800);
+      assert.ok(amplitude > .03, `ear ${ear}, step ${step}, ${hz} Hz = ${amplitude}`);
+      if (multiple > 1) {
+        assert.ok(tone(step, hz, 10080, 1920) < .45 * amplitude);
+        assert.ok(tone(step, root, 2400, 4800) > .03);
+      }
+    }
   }
 });
 

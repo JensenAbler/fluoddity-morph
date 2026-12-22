@@ -1676,9 +1676,8 @@ export class Orchestrator implements CommandBus {
       recording !== null
         ? recording.settings.physicsSteps
         : Math.max(1, Math.trunc(this.prefs.physicsSteps));
-    // THE CORE RUNS IN FAST FORWARD (evolve/core.ts): more physics per frame,
-    // for the few seconds a creature takes to form.
-    const steps = this.evolver.core === null ? own : Math.max(own, this.evolver.steps);
+    // A birth's speed envelope extends into the next crossing.
+    const steps = this.evolver.stepsFor(own);
     const samples =
       recording !== null ? recording.settings.motionBlurSamples : this.prefs.motionBlurSamples;
 

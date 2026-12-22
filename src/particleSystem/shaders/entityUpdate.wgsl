@@ -1051,7 +1051,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
         let dist = length(toward);
         let weight = 1.0 - smoothstep(0.45 * u.birth.w, u.birth.w, dist);
-        strafe_dir = -toward * (weight / max(1e-7, dist));
+        strafe_dir = -toward * (u.camera.w * weight / max(1e-7, dist));
         let drive = mix(1.0, u.camera.z, weight);
         force *= drive;
         strafe *= drive;

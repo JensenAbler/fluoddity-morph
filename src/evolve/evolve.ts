@@ -299,7 +299,7 @@ export interface Guide {
  * part of a leg is about the creature, and any other is about the transition.
  */
 const STILL_HERE = 0.28;
-/** How much of a leg's time a creature from the core gets at normal speed. */
+/** How much of a leg's time a creature from the core gets after forming. */
 const CORE_STAY = 0.8;
 const ALREADY_THERE = 0.76;
 
@@ -726,6 +726,9 @@ export class Evolver {
     turn: Turn | null;
     /** Path 27: this creature is born from the core. The ride is not used. */
     core: Core | null;
+    /** The previous birth owns only the outgoing playback envelope. */
+    departure: Core | null;
+    departingSeconds: number;
     /** What was on screen as the leg began. */
     here: Project;
   } | null = null;
@@ -759,10 +762,12 @@ export class Evolver {
     return this.running ? this.leg?.core ?? null : null;
   }
 
-  /** Physics steps this frame should run: the studio's own, or more while the core is in fast forward. */
-  get steps(): number {
-    const core = this.core;
-    return this.ran = core ? core.steps(this.coreView.steps, this.pace.fast) : this.coreView.steps;
+  get steps(): number { return this.stepsFor(this.coreView.steps); }
+
+  /** Keep the speed of the outgoing creature separate from the active field. */
+  stepsFor(own: number): number {
+    const playback = this.running ? this.leg?.departure ?? this.leg?.core : null;
+    return this.ran = playback ? playback.steps(own, this.pace.fast) : own;
   }
 
   /** Stopped in the middle of a fall: the creature as it was, to be shown without the pull. Once. */
@@ -1512,6 +1517,8 @@ export class Evolver {
       answer: null,
       turn: core ? { share: 1, order: 0 } : null,
       core,
+      departure: this.leg?.core?.phase === 'done' ? this.leg.core : null,
+      departingSeconds: 0,
       here,
     };
     if (core) this.leg.answer = this.leg.turn;
@@ -1563,6 +1570,12 @@ export class Evolver {
     // hurry on to the favorite ahead (the speed-up below). It never turns
     // back, never abandons the leg, and blames no favorite for the cold.
     const cold = this.temperature.cold;
+    if (leg.departure) {
+      leg.departingSeconds += dt;
+      const progress = leg.core ? 0 : leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
+      if (leg.departure.depart(leg.departingSeconds, progress, this.coreView.steps, this.pace.fast))
+        leg.departure = null;
+    }
 
     const prev = this.genes.map((g) => [...g.x]);
     if (leg.core) {
@@ -1702,8 +1715,9 @@ export class Evolver {
   /** One frame of a leg through the core: the old creature falling in, or the new one as saved. */
   private stepCore(leg: NonNullable<Evolver['leg']>, core: Core, dt: number): void {
     if (dt > 0) {
-      if (core.phase === 'emerge' && this.pace.fast > this.coreView.steps) this.pace.next(dt);
-      if (core.step(dt, this.ran, this.coreView, this.pace.fast)) {
+      if (core.phase !== 'fall' && this.ran > this.coreView.steps) this.pace.next(dt);
+      if (core.step(dt, this.ran, this.coreView, this.pace.fast, leg.departure)) {
+        leg.departure = null;
         this.legacyTwists = false;
         this.hashHold = null;
       }

@@ -171,10 +171,10 @@ test('the strength lanes are floats, not the int lanes beside them', () => {
 test('only a core birth uploads a point, reach and local drive', () => {
   const pack = (on: boolean) => new Float32Array(packEntityUpdateUniforms(
     WORLD, [512, 1024], [1, 1], 1, null, false, STRENGTHS, undefined,
-    on ? { center: [.25, -.5, .75], radius: .625, quiet: .125, halfWidth: 1, wrap: true, spherical: true } : null,
+    on ? { center: [.25, -.5, .75], radius: .625, quiet: .125, pullScale: 2.5, halfWidth: 1, wrap: true, spherical: true } : null,
   ));
   assert.equal(pack(true).byteLength, ENTITY_UPDATE_UNIFORM_SIZE);
-  assert.deepEqual([...pack(true).slice(22)], [.125, 0, .25, -.5, .75, .625]);
+  assert.deepEqual([...pack(true).slice(22)], [.125, 2.5, .25, -.5, .75, .625]);
   assert.deepEqual([...pack(false).slice(22)], [0, 0, 0, 0, 0, 0]);
 });
 

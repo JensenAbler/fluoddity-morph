@@ -4,6 +4,8 @@ export interface BirthField {
   readonly center: readonly [number, number, number];
   readonly radius: number;
   readonly quiet: number;
+  /** Extra displacement when a single tick exceeds the ordinary slider. */
+  readonly pullScale?: number;
   readonly spherical: boolean;
   readonly wrap: boolean;
   readonly halfWidth: number;

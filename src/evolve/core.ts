@@ -4,18 +4,11 @@ import { BirthPath, type BirthField, type BirthView } from '../particleSystem/bi
  * The core: how a creature that only lives when it starts from a dense clump
  * gets on screen unchanged.
  *
- * Jensen, Dec 22, 2026: "introduce a gravity field that forces particles
- * together, and as soon as the critical mass is reached it disappears. This
- * should all be in fast forward and time resumes as normal once the creatures
- * emerge from the core, so we have time to actually appreciate the critters
- * that emerge."
- *
- *   fall     The creature on screen is gathered around a moving source by
- *            Radial Gravity (Strafe), while nearby particles ease off their own push.
- *   emerge   Critical mass. The pull is gone in one tick, and the particles are
- *            the new creature, exactly as saved. The remaining particles are free to join in.
- *            Still in fast forward, for as long as this creature takes to form.
- *   stay     Coast to normal speed, then stay for most of a leg.
+ *   fall     Gather at the selected playback rate. The pull has its own ramp.
+ *   emerge   Critical mass cuts the pull immediately. Hold the selected rate
+ *            for a beat, then smoothly accelerate the saved creature.
+ *   stay     Keep playing fast until the next crossing actually begins.
+ *   done     The following leg carries the slowdown, without the birth field.
  *
  * Time here is counted twice: `clock` in seconds, which is what he sees, and
  * `ticks` of physics, which is what the creature lives by.
@@ -25,8 +18,7 @@ import { BirthPath, type BirthField, type BirthView } from '../particleSystem/bi
 export const FAST = 8;
 /** Slow phones get fewer. Under this the emergence would outlast a leg. */
 const LEAST = 3;
-/** Seconds to ease in the pull and playback, then ease playback back out. */
-const EASE_IN = 4, EASE_OUT = 4;
+const PULL_IN = 4, HOLD = 1, RISE = 4, RETURN = 4;
 const FALL = 5.5, FALL_MOST = 10;
 /** Conservative limit for a creature without reliable release trials. */
 const FULL = 0.97;
@@ -62,7 +54,8 @@ export class Core {
   ticks = 0;
   private path?: BirthPath;
   private readonly bearing: number;
-  private age = 0;
+  private released = 0;
+  private pullScale = 1;
   private boost = 0;
   private fraction = 0;
   private peak = 0;
@@ -78,13 +71,13 @@ export class Core {
   constructor(forming: number, staying: number, critical: number | readonly [number, number] = FULL, arrival = 0) {
     this.bearing = arrival * Math.PI * (3 - Math.sqrt(5));
     this.forming = Math.max(1, forming);
-    this.staying = EASE_OUT + Math.max(1, staying);
+    this.staying = Math.max(HOLD + RISE + 1, staying);
     this.targets = typeof critical === 'number' ? [critical, critical] : critical;
   }
 
   /** One frame. Only the first frame with the new creature returns true. */
-  step(dt: number, ran: number, view: CoreView, fast = FAST): boolean {
-    this.age += dt;
+  step(dt: number, ran: number, view: CoreView, fast = FAST, departing?: Core | null): boolean {
+    if (this.phase !== 'fall') this.released += dt;
     this.clock += dt;
     this.ticks += ran;
     const falling = this.phase === 'fall';
@@ -103,29 +96,39 @@ export class Core {
     } else if (this.phase === 'emerge' && this.ticks >= this.forming) this.enter('stay');
     else if (this.phase === 'stay' && this.clock >= this.staying) this.enter('done');
 
-    // The run-up spans the handoff. Even an already gathered field starts
-    // at the user's speed. Keep fractional ticks so the last 2 -> 1 step
-    // is spread over many frames. Reading steps twice must spend them once.
-    if (this.phase === 'fall' || this.phase === 'emerge') this.peak = smooth(this.age / EASE_IN);
-    const envelope = this.phase === 'done' ? 0 :
-      this.phase === 'stay' ? this.peak * (1 - smooth(this.clock / EASE_OUT)) : this.peak;
-    const extra = Math.max(0, fast - view.steps) * envelope;
-    this.boost = extra > 0 ? Math.round(extra + this.fraction) : 0;
-    this.fraction = extra > 0 ? extra + this.fraction - this.boost : 0;
-
+    this.setBoost(smooth((this.released - HOLD) / RISE), view.steps, fast);
     this.setting = 0;
     if (this.phase === 'fall') {
+      this.peak = smooth(this.clock / PULL_IN);
       // Ease the physical displacement, then invert the shader's logarithmic
       // slider. Slow near the measured threshold to limit readback overshoot.
       const left = this.critical - (view.nearby ?? view.gathered ?? 0);
       const brake = view.gathered === null ? 1 : 0.45 + 0.55 * smooth(left / Math.min(0.16, this.critical));
       const speed = (0.25 + 0.25 * Math.sqrt(this.critical)) * this.peak * brake;
-      const steps = this.steps(view.steps, fast);
-      const travel = Math.min(speed * dt, 0.005 * steps / view.sqrtWorldSize);
+      const steps = (departing ?? this).steps(view.steps, fast);
+      // At 1x a single tick can exceed the slider's range. Preserve the
+      // distance per second locally, capped inside the probe's .03 radius.
+      const travel = Math.min(speed * dt, 0.022 * steps);
+      this.pullScale = Math.max(1, travel * view.sqrtWorldSize / (0.005 * steps));
       this.travel += travel;
       this.setting = pullSetting(travel / steps, view.sqrtWorldSize);
     }
     return falling && this.phase === 'emerge';
+  }
+
+  /** Fractional ticks give the requested average speed between whole rates.
+   * Spend them once per frame, even if the scheduler reads steps twice. */
+  private setBoost(amount: number, own: number, fast: number): void {
+    const extra = Math.max(0, fast - own) * amount;
+    this.boost = extra > 0 ? Math.round(extra + this.fraction) : 0;
+    this.fraction = extra > 0 ? extra + this.fraction - this.boost : 0;
+  }
+
+  /** An unusually short or accelerated crossing must finish the fade too. */
+  depart(seconds: number, progress: number, own: number, fast: number): boolean {
+    const t = Math.max(seconds / RETURN, progress / 0.36);
+    this.setBoost(1 - smooth(t), own, fast);
+    return t >= 1;
   }
 
   private enter(phase: CorePhase): void {
@@ -142,8 +145,8 @@ export class Core {
     const halfWidth = Math.sqrt(size[0] / size[1]);
     const angle = this.bearing + .18 * this.clock + 1.48 * this.travel;
     const demand = Math.sqrt(this.critical);
-    const radius = .28 + (.16 + 1.48 * demand) * this.peak + 1.05 * demand * smooth((this.clock - EASE_IN) / 3.5);
-    return { center: this.path.point(angle, halfWidth), radius, quiet: this.quiet,
+    const radius = .28 + (.16 + 1.48 * demand) * this.peak + 1.05 * demand * smooth((this.clock - PULL_IN) / 3.5);
+    return { center: this.path.point(angle, halfWidth), radius, quiet: this.quiet, pullScale: this.pullScale,
       spherical: this.path.spherical, halfWidth, wrap };
   }
 

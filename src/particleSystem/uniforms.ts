@@ -50,7 +50,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   flags      : vec4f      (16)  offset 64   x: frame_count(i)  y: strafe_active(i)
  *                                             z: walls_strength  w: trails_strength
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
- *                                             z: local drive remaining   w: reserved
+ *                                             z: local drive remaining   w: birth pull scale
  *   birth      : vec4f      (16)  offset 96   xyz: world point or normal   w: reach
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
@@ -188,11 +188,12 @@ export function packEntityUpdateUniforms(
   f32[AFTER_WORLD + 10] = strengths.walls;
   f32[AFTER_WORLD + 11] = strengths.trails;
 
-  // camera: x walls, y trails, z remaining drive inside the birth field, w reserved
+  // camera: x walls, y trails, z remaining local drive, w birth pull scale
   f32[AFTER_WORLD + 12] = camera.walls;
   f32[AFTER_WORLD + 13] = camera.trails;
   if (birth) {
     f32[AFTER_WORLD + 14] = birth.quiet;
+    f32[AFTER_WORLD + 15] = birth.pullScale ?? 1;
     f32.set(birth.center, AFTER_WORLD + 16);
     f32[AFTER_WORLD + 19] = birth.radius;
   }

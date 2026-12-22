@@ -61,6 +61,8 @@ export interface Sound {
   /** Per line: level, seconds per lap, which way across the stereo field. */
   scan: Float32Array;
   lead: Lead;
+  /** Strongest nearby firing, when there is room for one. */
+  grain: { hz: number; level: number; pan: number; rising: boolean } | null;
   events: number[];
   /** 0 still .. 1 lively. */
   motion: number;
@@ -99,6 +101,7 @@ export class Scene {
   private registerAt = -Infinity;
   private started = -1;
   private readonly synth: SynthEvolve;
+  private nextGrain = 0;
 
   constructor(random: () => number = Math.random) {
     this.synth = new SynthEvolve(random);
@@ -117,6 +120,8 @@ export class Scene {
 
     // --- every sampled particle: colour, place, pace, and whether it just fired
     let speed = 0, fired = 0;
+    let grain: Sound['grain'] = null;
+    let best = 0;
     let sx = 0, sy = 0;
     for (let k = 0; k < total; k++) {
       const p = BODIES_AT + k * BODY;
@@ -146,16 +151,27 @@ export class Scene {
       // particle is sampled every time, so this is one neuron-burst, not two
       // different particles being compared.
       const jump = this.lastCohort[k] === cohort ? Math.abs(signal - this.lastSignal[k]!) : 0;
+      const rising = signal > this.lastSignal[k]!;
       this.lastSignal[k] = signal;
       this.lastCohort[k] = cohort;
-      if (jump > 0.6 && v > 0.004) fired++;
+      if (jump > 0.6 && v > 0.004) {
+        fired++;
+        const strength = jump * near;
+        if (now >= this.nextGrain && strength > best) {
+          best = strength;
+          grain = { hz: lightHz(h, (k & 1) as 0 | 1), pan: clamp(x, -1, 1),
+            level: clamp(strength / 2.5, .35, 1), rising };
+        }
+      }
     }
     // Whatever it is doing when listening starts is its habit, not an event.
     if (opening) this.pace = this.habit = speed;
     const spread = 1 - Math.hypot(sx, sy);
     const lively = clamp(speed / (speed + 0.09), 0, 1);
 
-    // A burst accelerates the continuous tone without striking separate notes.
+    // Keep the uneven spacing of real firings. All of them move the phrase,
+    // even during the short rest between audible particles.
+    if (grain) this.nextGrain = now + .28 + .36 * (1 - grain.level) + .16 * Math.abs(grain.pan);
     const synth = this.synth;
     synth.advance(dt, lively, spread, Math.min(1, fired / (total * Math.max(0.01, dt) * 2)));
 
@@ -244,7 +260,7 @@ export class Scene {
       voices, waves, fresh, bands: out, modulation: synth.modulation.slice(), bodyHz: synth.bodyHz,
       ...this.scan(r, lively, dt),
       lead: synth.lead(lively, 0.75 * steering + 0.25 * sy, response),
-      events, motion: lively, cold,
+      grain, events, motion: lively, cold,
     };
   }
 
