@@ -26,11 +26,12 @@
  * entityUpdate.wgsl; `sound.test.ts` pins the arithmetic.
  */
 
+import { STEPS, type Timbre } from './synthEvolve.ts';
+
 /** Floats in one rule: ten centers of (frequency xyzw, amplitude xyzw). */
 export const RULE_FLOATS = 80;
 /** Samples in one voice's single-cycle wave. */
 export const WAVE = 256;
-const STEPS = 128;
 const HARMONICS = 20;
 
 // One turn of the loop, and the partials it is analysed into.
@@ -156,10 +157,14 @@ const answer = new Float32Array(4);
  */
 export function brainWave(
   rule: ArrayLike<number>, ruleAt: number, loop: Loop, hz: number, waves: Float32Array, at: number,
+  timbre?: Timbre,
 ): number {
   const { center: c, a, b } = loop;
   for (let k = 0; k < STEPS; k++) {
-    const u = COS[k]!, v = SIN[k]!;
+    // Warp the path in the group's own sensor plane. If both measured axes
+    // collapse, every path still visits just one point and makes no note.
+    const u = timbre ? timbre.u[k]! : COS[k]!;
+    const v = timbre ? timbre.v[k]! : SIN[k]!;
     const s0 = c[0]! + a[0]! * u + b[0]! * v, s1 = c[1]! + a[1]! * u + b[1]! * v;
     const s2 = c[2]! + a[2]! * u + b[2]! * v, s3 = c[3]! + a[3]! * u + b[3]! * v;
     sense[0] = s0; sense[1] = s1; sense[2] = s2; sense[3] = s3;
@@ -181,8 +186,13 @@ export function brainWave(
     const out = at + e * WAVE;
     waves.fill(0, out, out + WAVE);
     for (let h = 1; h <= HARMONICS; h++) {
-      const keep = safe(h * hz);
+      // Reserve room for the worklet's quiver and vibrato. The evolving
+      // low pass can only attenuate partials that passed the ear guard.
+      let keep = safe(h * hz * (timbre ? 1.04 : 1));
       if (keep === 0) break;
+      if (timbre) {
+        keep *= Math.exp(-timbre.rolloff * h) / Math.sqrt(1 + (h * hz / timbre.cutoff) ** 4);
+      }
       let re = 0, im = 0;
       for (let k = 0; k < STEPS; k++) {
         const p = (h * k) % STEPS;

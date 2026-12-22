@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+import { SynthEvolve } from './synthEvolve.ts';
 import { RULE_FLOATS, WAVE, brainWave, fitLoop, makeLoop, safe, swing, think } from './brain.ts';
 import { BANDS, RED_HZ, VIOLET_HZ, addToBands, lightHz } from './light.ts';
 import { projectFlat, projectGlobe } from './place.ts';
@@ -105,6 +106,55 @@ test('two brains given the same senses do not sound alike', () => {
   let dot = 0, aa = 0, bb = 0;
   for (let k = 0; k < WAVE; k++) { dot += a[k]! * b[k]!; aa += a[k]! ** 2; bb += b[k]! ** 2; }
   assert.ok(Math.abs(dot / Math.sqrt(aa * bb)) < 0.98);
+});
+
+test('SynthEvolve draws the 5:4 flower through the neural net, with no independent tone', () => {
+  // 0.7 selects the flower. At rest the other half of the path is the ellipse.
+  const synth = new SynthEvolve(() => 0.7);
+  synth.advance(0, 0, 0, 0);
+  const { timbre } = synth;
+  for (let k = 0; k < timbre.u.length; k++) {
+    const t = 2 * Math.PI * k / timbre.u.length;
+    assert.ok(Math.abs(timbre.u[k]! - (Math.cos(t) + Math.sin(4 * t + Math.PI / 4)) / 2) < 1e-6);
+    assert.ok(Math.abs(timbre.v[k]! - (Math.sin(t) + Math.sin(5 * t)) / 2) < 1e-6);
+  }
+  const loop = makeLoop();
+  const old = new Float32Array(2 * WAVE), merged = new Float32Array(2 * WAVE);
+  brainWave(rule, 0, loop, 110, old, 0);
+  brainWave(rule, 0, loop, 110, merged, 0, timbre);
+  assert.ok(merged.some((sample, k) => Math.abs(sample - old[k]!) > 0.25));
+  assert.equal(brainWave(new Float32Array(RULE_FLOATS), 0, loop, 110, merged, 0, timbre), 0);
+  assert.ok(merged.every(sample => sample === 0));
+  loop.a.fill(0);
+  loop.b.fill(0);
+  assert.ok(brainWave(rule, 0, loop, 110, merged, 0, timbre) < 1e-6);
+});
+
+test('movement advances the path, stillness rests and layer boundaries stay smooth', () => {
+  const moving = new SynthEvolve(dice(104)), still = new SynthEvolve(dice(104));
+  const distance = (a: Float32Array, b: Float32Array): number => {
+    let d = 0;
+    for (let k = 0; k < a.length; k++) d = Math.max(d, Math.abs(a[k]! - b[k]!));
+    return d;
+  };
+  moving.advance(0, 0, 0, 0);
+  const start = moving.timbre.u.slice(), last = start.slice();
+  let travel = 0, maxStep = 0, maxRate = 0;
+  for (let n = 0; n < 2400; n++) {
+    if (n % 400 === 0) moving.arrive();
+    moving.advance(0.05, 0.9, 0.7, 0.6);
+    still.advance(0.05, 0, 0, 0);
+    const step = distance(last, moving.timbre.u);
+    maxStep = Math.max(maxStep, step);
+    maxRate = Math.max(maxRate, moving.modulation[0]!);
+    travel += step;
+    last.set(moving.timbre.u);
+    assert.ok(moving.timbre.cutoff >= 200 && moving.timbre.cutoff <= 4000);
+    assert.ok(moving.accent(220, 3) > 0 && moving.accent(220, 3) < 2.5);
+  }
+  assert.ok(distance(start, still.timbre.u) < 0.01 && still.modulation[0] === 0);
+  assert.ok(travel > 5 && maxStep < 0.08, `travel ${travel}, step ${maxStep}`);
+  assert.ok(maxRate > 0 && maxRate <= 8);
 });
 
 test('nothing pitched is allowed above 2.6 kHz', () => {

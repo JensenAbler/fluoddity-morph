@@ -15,6 +15,7 @@
 
 import { RULE_FLOATS, WAVE, brainWave, fitLoop, makeLoop, swing, type Loop } from './brain.ts';
 import { BANDS, addToBands, lightHz } from './light.ts';
+import { SynthEvolve } from './synthEvolve.ts';
 
 export const VOICES = 8;
 export const PER_VOICE = 24;
@@ -47,6 +48,10 @@ export interface Sound {
   /** Per voice: Hz, level, pan, air (how much of it is breath). */
   voices: Float32Array;
   waves: Float32Array;
+  /** Shared rate in Hz, tremolo depth, vibrato depth. */
+  modulation: Float32Array;
+  /** Lowest mode of the shared resonating body, in Hz. */
+  bodyHz: number;
   /** Which voices have a new wave in this message, as a bit mask. */
   fresh: number;
   /** Per band: level, pan, width. */
@@ -95,9 +100,11 @@ export class Scene {
   private registerAt = -Infinity;
   private started = -1;
   private readonly random: () => number;
+  private readonly synth: SynthEvolve;
 
   constructor(random: () => number = Math.random) {
     this.random = random;
+    this.synth = new SynthEvolve(random);
   }
 
   /** `now` in seconds. `dt` since the last reading, for easing. */
@@ -113,7 +120,7 @@ export class Scene {
     const one = new Float32Array(BANDS);
 
     // --- every sampled particle: colour, place, pace, and whether it just fired
-    let speed = 0;
+    let speed = 0, fired = 0;
     let sx = 0, sy = 0;
     for (let k = 0; k < total; k++) {
       const p = BODIES_AT + k * BODY;
@@ -146,7 +153,9 @@ export class Scene {
       this.lastSignal[k] = signal;
       this.lastCohort[k] = cohort;
       // Heard one time in sixteen, so the rate still says how many fired.
-      if (jump > 0.6 && v > 0.004 && this.random() < 0.065) {
+      if (jump > 0.6 && v > 0.004) {
+        fired++;
+        if (this.random() >= 0.065) continue;
         let top = 0;
         for (let b = 1; b < BANDS; b++) if (one[b]! > one[top]!) top = b;
         grains.push(top, lightHz(h, (k & 1) as 0 | 1), clamp(jump / 3, 0.2, 1) * near, x);
@@ -156,6 +165,10 @@ export class Scene {
     if (opening) this.pace = this.habit = speed;
     const spread = 1 - Math.hypot(sx, sy);
     const lively = clamp(speed / (speed + 0.09), 0, 1);
+
+    // All firings drive evolution, even the ones omitted from the grain mix.
+    const synth = this.synth;
+    synth.advance(dt, lively, spread, Math.min(1, fired / (total * Math.max(0.01, dt) * 2)));
 
     // --- voices ---------------------------------------------------------------
     this.arrange(r, total);
@@ -191,18 +204,22 @@ export class Scene {
       const { center } = loop;
       const lean = (center[1]! + center[3]!) / (0.3 + Math.hypot(center[0]!, center[1]!, center[2]!, center[3]!));
       const hz = (lightHz(hue, (v & 1) as 0 | 1) / 2 ** this.octave[v]!) * 2 ** ((clamp(lean, -1, 1) * 2.5) / 12);
-      voices[v * 4] = hz;
+      // The texture opens or closes a small beating interval within the choir.
+      const tuned = hz * 2 ** (((v / (VOICES - 1) - 0.5) * synth.spread) / 1200);
+      voices[v * 4] = tuned;
       voices[v * 4 + 2] = clamp(this.pan[v]! * 1.6, -1, 1);
       const index = swing(r, v * RULE_FLOATS, loop);
       // Past a few radians the wave folds over itself and stops being a pitch:
       // hand that part to breath instead of letting it buzz.
-      voices[v * 4 + 3] = clamp((index - 1.5) / 5, 0, 1);
+      const folded = clamp((index - 1.5) / 5, 0, 1);
+      voices[v * 4 + 3] = folded + (1 - folded) * synth.air * 1.8;
       if (v % 2 === this.turnTo) {
         fresh |= 1 << v;
-        this.strength[v] = brainWave(r, v * RULE_FLOATS, loop, hz, waves, v * 2 * WAVE);
+        this.strength[v] = brainWave(r, v * RULE_FLOATS, loop, tuned, waves, v * 2 * WAVE, synth.timbre);
       }
       const s = this.strength[v]!;
-      voices[v * 4 + 1] = (s / (s + 0.55)) * (0.25 + 0.75 * clamp(vs / (vs + 0.09), 0, 1)) * this.notice(v, loop, dt);
+      const level = (s / (s + 0.55)) * (0.25 + 0.75 * clamp(vs / (vs + 0.09), 0, 1));
+      voices[v * 4 + 1] = level * this.notice(v, loop, dt) * synth.accent(tuned, v);
     }
     this.turnTo = 1 - this.turnTo;
 
@@ -218,9 +235,13 @@ export class Scene {
       // picture for ten seconds steps back, and one that arrives steps forward.
       const news = clamp(Math.abs(f - this.usualBand[b]!) * 4, 0, 1);
       this.usualBand[b]! += (f - this.usualBand[b]!) * (1 - Math.exp(-dt / 7));
-      out[b * 3] = clamp((f * 2.1) ** 0.85, 0, 1.2) * (0.22 + 0.78 * lively) * (0.6 + 0.4 * news);
+      // The same phrase moves through the colour textures, more softly than
+      // through the voices. The airy textures spread a little further apart.
+      const accent = synth.accent(BAND_HZ[b]! / 4, b);
+      const level = clamp((f * 2.1) ** 0.85, 0, 1.2) * (0.22 + 0.78 * lively) * (0.6 + 0.4 * news);
+      out[b * 3] = level * (0.5 + 0.32 * accent);
       out[b * 3 + 1] = clamp(m * 1.3, -1, 1);
-      out[b * 3 + 2] = clamp(sd, 0.1, 0.8);
+      out[b * 3 + 2] = clamp(sd * (1 + 2 * synth.air), 0.1, 0.8);
       this.slow[b]! += (f - this.slow[b]!) * (1 - Math.exp(-dt / 0.35));
     }
     const cold = clamp(out[4 * 3]! * 0.5 + out[5 * 3]! + out[6 * 3]!, 0, 1);
@@ -228,7 +249,7 @@ export class Scene {
     this.watch(events, now, dt, speed, lively, spread);
 
     return {
-      voices, waves, fresh, bands: out,
+      voices, waves, fresh, bands: out, modulation: synth.modulation.slice(), bodyHz: synth.bodyHz,
       ...this.scan(r, lively, dt),
       grains, events, motion: lively, cold,
     };
@@ -383,6 +404,7 @@ export class Scene {
   arrived(now: number): number[] {
     if (now - (this.last.get('arrive') ?? -Infinity) < 5) return [];
     this.last.set('arrive', now);
+    this.synth.arrive();
     return [EVENTS.indexOf('arrive'), 0, 0.5, 0];
   }
 }

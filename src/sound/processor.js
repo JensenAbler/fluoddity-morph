@@ -25,6 +25,7 @@ const LINE = 192;
 const BANDS = 9;
 const GRAINS = 40;
 const HITS = 6;
+const BODY_MODES = [1, 1.605, 2.158, 2.712, 3.502];
 const TAU = 2 * Math.PI;
 
 // --- small tools ------------------------------------------------------------
@@ -276,7 +277,12 @@ class Soundscape extends AudioWorkletProcessor {
     super();
     this.on = 1; this.open = 0;
     this.motion = 0; this.cold = 0; this.motionTo = 0; this.coldTo = 0; this.age = 0;
+    // One continuous modulation phase for the existing voices.
+    this.modPhase = 0;
+    this.mod = new Float32Array(3);
+    this.modTo = new Float32Array(3);
     // voices
+    this.step = new Float32Array(VOICES);
     this.phase = new Float32Array(VOICES); this.hz = new Float32Array(VOICES).fill(100); this.hzTo = new Float32Array(VOICES).fill(100);
     this.level = new Float32Array(VOICES); this.levelTo = new Float32Array(VOICES);
     this.vpan = new Float32Array(VOICES); this.vpanTo = new Float32Array(VOICES);
@@ -301,7 +307,8 @@ class Soundscape extends AudioWorkletProcessor {
     this.hi = 0;
     this.hush = 0;
     // body: the first modes of a hollow sphere, the shape he put it on
-    this.body = [1, 1.605, 2.158, 2.712, 3.502].map((m, k) => { const f = [new Filter(), new Filter()]; f[0].set(58 * m * 0.996, 9 + 2 * k); f[1].set(58 * m * 1.004, 9 + 2 * k); return f; });
+    this.bodyHz = 58; this.bodyTo = 58;
+    this.body = BODY_MODES.map(() => [new Filter(), new Filter()]);
     this.stir = new Drift(0.3, 1.2, 0.5, 2.4); this.stirNow = 0;
     this.room = new Room();
     // master
@@ -314,6 +321,8 @@ class Soundscape extends AudioWorkletProcessor {
     if (m.on !== undefined) { this.on = m.on ? 1 : 0; return; }
     if (m.hits !== undefined) { this.strike(m.hits); return; }
     this.age = 0;
+    this.modTo.set(m.modulation);
+    this.bodyTo = m.bodyHz;
     for (let v = 0; v < VOICES; v++) {
       this.hzTo[v] = m.voices[v * 4]; this.levelTo[v] = m.voices[v * 4 + 1];
       this.vpanTo[v] = m.voices[v * 4 + 2]; this.breathTo[v] = m.voices[v * 4 + 3];
@@ -367,10 +376,15 @@ class Soundscape extends AudioWorkletProcessor {
     const heard = this.age > 0.6 ? 0 : 1;
     const ease = 1 - Math.exp(-dt / 0.06); const slow = 1 - Math.exp(-dt / 0.3);
     this.motion += (this.motionTo * heard - this.motion) * ease; this.cold += (this.coldTo - this.cold) * slow;
+    for (let i = 0; i < 3; i++) this.mod[i] += (this.modTo[i] - this.mod[i]) * ease;
+    this.modPhase = (this.modPhase + dt * this.mod[0]) % 1;
     for (let v = 0; v < VOICES; v++) {
       this.hz[v] += (this.hzTo[v] * (1 + 0.02 * this.quiver[v].next(dt)) - this.hz[v]) * (1 - Math.exp(-dt / 0.18));
       this.level[v] += (this.levelTo[v] * heard - this.level[v]) * ease; this.vpan[v] += (this.vpanTo[v] - this.vpan[v]) * ease;
-      this.breath[v] += (this.breathTo[v] - this.breath[v]) * ease; this.swayNow[v] = 0.1 + 0.9 * Math.max(0, this.sway[v].next(dt));
+      this.breath[v] += (this.breathTo[v] - this.breath[v]) * ease;
+      const lfo = sine(this.modPhase + 0.06 * v);
+      this.swayNow[v] = (0.1 + 0.9 * Math.max(0, this.sway[v].next(dt))) * (1 + this.mod[1] * lfo);
+      this.step[v] = this.hz[v] * (1 + this.mod[2] * lfo) / sampleRate;
       this.airF[v].set(Math.min(1900, this.hz[v] * 3), 2.2);
     }
     for (let b = 0; b < BANDS; b++) {
@@ -379,7 +393,14 @@ class Soundscape extends AudioWorkletProcessor {
     }
     for (let k = 0; k < 2 * LINE; k++) this.stripe[k] += (this.stripeTo[k] - this.stripe[k]) * ease;
     for (let s = 0; s < 2; s++) { this.scanL[s] += (this.scanTo[s] * heard - this.scanL[s]) * slow; this.lap[s] += (this.lapTo[s] - this.lap[s]) * slow; }
-    this.stirTo = this.stir.next(dt); this.hush *= Math.exp(-dt / 0.5);
+    this.bodyHz += (this.bodyTo - this.bodyHz) * slow;
+    for (let k = 0; k < BODY_MODES.length; k++) {
+      const hz = this.bodyHz * BODY_MODES[k];
+      this.body[k][0].set(hz * 0.996, 9 + 2 * k);
+      this.body[k][1].set(hz * 1.004, 9 + 2 * k);
+    }
+    this.stirTo = this.stir.next(dt) * Math.sqrt(58 / this.bodyHz);
+    this.hush *= Math.exp(-dt / 0.5);
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room; const bed = 1 - this.hush;
 
@@ -389,17 +410,21 @@ class Soundscape extends AudioWorkletProcessor {
       // --- voices: each brain's own wave, one ear per half of the brain
       for (let v = 0; v < VOICES; v++) {
         const a = this.level[v]; if (a < 0.002) continue;
-        let p = this.phase[v] + this.hz[v] / sampleRate; if (p >= 1) p -= 1; this.phase[v] = p;
+        let p = this.phase[v] + this.step[v]; if (p >= 1) p -= 1; this.phase[v] = p;
         if (this.fade[v] < 1) this.fade[v] = Math.min(1, this.fade[v] + 1 / (0.085 * sampleRate));
         const x = p * WAVE; const i = x | 0; const f = x - i; const j = (i + 1) % WAVE; const b = v * 2 * WAVE; const c = b + WAVE; const w = this.fade[v];
         const o = this.old, q = this.new;
         const ol = o[b + i] + (o[b + j] - o[b + i]) * f; const nl = q[b + i] + (q[b + j] - q[b + i]) * f;
         const or = o[c + i] + (o[c + j] - o[c + i]) * f; const nr = q[c + i] + (q[c + j] - q[c + i]) * f;
         this.airF[v].run(noise()); const air = this.airF[v].band * 1.6 * this.breath[v]; const tone = 1 - 0.75 * this.breath[v];
-        const g = a * this.swayNow[v] * 0.056; const pan = this.vpan[v];
+        const g = a * this.swayNow[v] * 0.073; const pan = this.vpan[v];
         const vl = ((ol + (nl - ol) * w) * tone + air) * g * (1 - 0.7 * Math.max(0, pan)); const vr = ((or + (nr - or) * w) * tone + air) * g * (1 + 0.7 * Math.min(0, pan));
         l += vl; r += vr; sl += vl * 0.45; sr += vr * 0.45;
       }
+
+      // Only the neural voices excite the resonator alongside the wind.
+      // Take the signal here so neither the room nor the body feeds back.
+      const driveL = l * 0.36, driveR = r * 0.36;
 
       // --- bands
       for (let b = 0; b < BANDS; b++) {
@@ -445,7 +470,13 @@ class Soundscape extends AudioWorkletProcessor {
       // --- the hollow body, stirred by motion
       if ((n & 15) === 0) this.stirNow += (this.stirTo - this.stirNow) * 0.02;
       const stir = (noise()) * this.stirNow * (0.008 + 0.64 * this.motion); let ml = 0, mr = 0;
-      for (let k = 0; k < 5; k++) { const f = this.body[k]; f[0].run(stir); f[1].run(stir * 0.8 + noise() * this.motion * 0.12); const w = 0.62 / (1 + k * 0.35); ml += f[0].band * w; mr += f[1].band * w; }
+      for (let k = 0; k < BODY_MODES.length; k++) {
+        const f = this.body[k];
+        f[0].run(stir + driveL);
+        f[1].run(stir * 0.8 + noise() * this.motion * 0.12 + driveR);
+        const w = 0.62 / (1 + k * 0.35);
+        ml += f[0].band * w; mr += f[1].band * w;
+      }
       l += ml * 4; r += mr * 4;
 
       l *= bed; r *= bed; sl *= bed; sr *= bed;
