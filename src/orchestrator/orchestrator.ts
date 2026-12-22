@@ -168,6 +168,7 @@ import { DepthLog, sphereView } from '../telemetry/sphereDepth.ts';
 import { MotionTrace } from '../telemetry/motionTrace.ts';
 import type { Soundscape } from '../sound/soundscape.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
+import { GatheredProbe } from '../telemetry/gathered.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
 import { Heat, dyingScore, heatConfig, heatWorld } from '../telemetry/heat.ts';
 import { ReversalGuard, guardConfig } from '../telemetry/reversalGuard.ts';
@@ -496,6 +497,9 @@ export class Orchestrator implements CommandBus {
    * quiet too. Both exist to isolate a frame-rate drop on Jensen's iPhone.
    */
   private heatEnabled = readToggle('fm-heat');
+  /** Critical mass, measured only while something is falling (evolve/core.ts). */
+  private gathered: GatheredProbe | null = null;
+  private wasFalling = false;
   private probesEnabled = readToggle('fm-probes');
 
   /**
@@ -1044,8 +1048,16 @@ export class Orchestrator implements CommandBus {
     if (!this.paused) this.camera.state.sphere.advance(frameDt);
     const motionRate = this.paused ? null : (this.webcam?.stepEvolveRate(frameDt) ?? null);
     this.lastMotionRate = motionRate;
+    // Stopped while everything was falling together: take the pull away again.
+    const released = this.evolver.release();
+    if (released !== null) this.setProject(released);
     if (this.evolver.running && !this.paused && motionRate !== 0) {
       const dt = frameDt * (motionRate ?? 1);
+      Object.assign(this.evolver.coreView, {
+        steps: Math.max(1, Math.trunc(this.recorder?.settings.physicsSteps ?? this.prefs.physicsSteps)),
+        sqrtWorldSize: this.system.sqrtWorldSize,
+        gathered: this.gathered?.value ?? null,
+      });
       if (this.temperatureProbe !== null && this.evolver.arrivals !== this.seenArrivals) {
         // A new favorite: the stillness sensor starts fresh (see `Evolver.arrivals`).
         this.seenArrivals = this.evolver.arrivals;
@@ -1377,6 +1389,12 @@ export class Orchestrator implements CommandBus {
 
     // TEMPERATURE: a small sampled readback of particle velocities, once a
     // second, so the evolver and the log know when the run has gone still.
+    if (this.evolver.core?.phase === 'fall' && !this.paused && !letterSystem) {
+      this.gathered ??= new GatheredProbe(this.device);
+      if (!this.wasFalling) this.gathered.reset();
+      this.wasFalling = true;
+      this.gathered.record(encoder, this.system.entityBufferForSand(), this.system.entityCount, performance.now());
+    } else if (this.evolver.core?.phase !== 'fall') this.wasFalling = false;
     this.temperatureProbe ??= new TemperatureProbe(this.device);
     if (!this.paused && this.probesEnabled) {
       if (!letterSystem) this.temperatureProbe.record(encoder, this.system.entityBufferForSand(), performance.now());
@@ -1514,6 +1532,7 @@ export class Orchestrator implements CommandBus {
     this.device.queue.submit([encoder.finish()]);
     afterTimedSubmit();
     this.temperatureProbe.afterSubmit(performance.now());
+    this.gathered?.afterSubmit();
     this.pictureProbe?.afterSubmit(performance.now());
     if (this.motionTrace) {
       if (!this.evolver.running || document.hidden || visible.spherical) this.motionTrace.clear();
@@ -1647,10 +1666,13 @@ export class Orchestrator implements CommandBus {
   } {
     if (this.letters.system) return { steps: 1, schedule: { samples: 1, stride: 1 }, settling: false };
     const recording = this.recorder;
-    const steps =
+    const own =
       recording !== null
         ? recording.settings.physicsSteps
         : Math.max(1, Math.trunc(this.prefs.physicsSteps));
+    // THE CORE RUNS IN FAST FORWARD (evolve/core.ts): more physics per frame,
+    // for the few seconds a creature takes to form.
+    const steps = this.evolver.core === null ? own : Math.max(own, this.evolver.steps);
     const samples =
       recording !== null ? recording.settings.motionBlurSamples : this.prefs.motionBlurSamples;
 

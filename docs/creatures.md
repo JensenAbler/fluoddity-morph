@@ -12,6 +12,23 @@ Jensen asked for a system that "steers us towards things that feel novel compare
 
 They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
 
+## The core: creatures that only live in a clump
+
+Added Dec 22, 2026. Jensen: "introduce a gravity field that forces particles together, and as soon as the critical mass is reached it disappears. This should all be in fast forward and time resumes as normal once the creatures emerge from the core."
+
+Some creatures lie still when their particles are scattered and live when they start in a dense dot, which is how the studio starts a save that is loaded from the menu. In the middle of a morph the particles are always scattered. So Flies, Snake, Rhombus and the swimmers either arrived as a stand-in or did not arrive at all. `src/evolve/core.ts` gives them a way in:
+
+1. **Fall**, about 2 seconds. Radial Gravity (Strafe) pulls everything to the middle while the old creature's own push fades out. Left alone, some of them come alive in the core and swim back out.
+2. **Critical mass.** 97% of the particles are within 0.03 world units of the middle, measured on a thousand of them (`src/telemetry/gathered.ts`). The pull is gone and the rule, physics, trails and color are the saved creature's, untouched. If a device cannot measure it the fall goes by the clock.
+3. **Emerge.** Still in fast forward, for as long as this creature takes: 280 to 2,800 ticks.
+4. **Stay.** Normal speed for 0.8 of a stride (20 seconds). Then an ordinary Path 27 leg leaves from it.
+
+Fast forward is 8 physics steps a frame, or fewer on a device that drops below 28 frames a second. A studio already running faster keeps its own rate, and the pull is weakened so that the fall takes as long.
+
+Checked on four simulated journeys, 22 falls in 71 legs: every fall took 1.8 to 2.8 seconds, and no leg out of the core had more than 12% of its particles stop at once. The creatures kept moving for the whole stay, except Blocks2, which only shares a rule with Blocks and was then taken off the list. In Chrome, on the real shaders, 10% of Flies' particles are at rest at normal speed, flat and in simulation alike. From a scattered start it is all of them.
+
+`src/creatures/coreBorn.js` lists 28 creatures, with the time each takes and what it does afterward. `tools/creatures/makeCore.mjs` finds them. The predictor only knows scattered starts, so the judge sees these as they were measured out of a clump. The **cores** slider sets the share of stops (0.25). It is never two in a row. At 0 they are treated like any other creature again.
+
 ## Risk: tame and wild newborns
 
 Added Dec 22, 2026, after Jensen said "we need to take more risks, because a lot of this is feeling the same". He was right. His first 76 newborns were only 0.59 apart in looks, where two library creatures are 0.77 apart, and their expected rating was 0.86 where the library's is 0.10. The best of a thousand children by taste is always the same sort of extreme: fast, glittering, heavy-trailed. 75 of the 76 shared one physics family.

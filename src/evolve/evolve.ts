@@ -38,6 +38,8 @@
  * Pure: no GPU, no DOM. `rng` is injectable for tests.
  */
 
+import { Core, Pace, type CoreView } from './core.ts';
+import { coreBorn } from '../creatures/coreBorn.js';
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
 import { BC, IC } from '../particleSystem/config.ts';
 import { type Project, makeProject } from '../project/project.ts';
@@ -267,6 +269,8 @@ export interface Subject {
 export interface NextStop {
   /** A creature from the pool, by key, or one that has just been bred. */
   readonly key?: number;
+  /** Arrive through the core, exactly as saved. */
+  readonly core?: boolean;
   readonly born?: { readonly name: string; readonly newborn: Newborn };
   /** The rehearsal's answer for this very trip, or null when it was for another. */
   readonly turn: Turn | null;
@@ -294,6 +298,8 @@ export interface Guide {
  * part of a leg is about the creature, and any other is about the transition.
  */
 const STILL_HERE = 0.28;
+/** How much of a leg's time a creature from the core gets at normal speed. */
+const CORE_STAY = 0.8;
 const ALREADY_THERE = 0.76;
 
 /** The two current planners. They share fences, edges and cohort handling. */
@@ -354,6 +360,8 @@ export interface EvolveSettings {
   newCreatures: number;
   /** 0..1, Path 27: the share of new creatures that are wild, bred to be unlike anything seen lately. */
   risk: number;
+  /** 0..1, Path 27: the share of stops that are born from the core (`core.ts`): creatures that only live when they start from a dense clump. */
+  cores: number;
   /** Breathe mode: seconds for one ordinary breath out and back in. */
   breathSeconds: number;
   /** Breathe mode: how far an ordinary breath takes the mutation scale. */
@@ -409,6 +417,7 @@ export const DEFAULT_SETTINGS: EvolveSettings = {
   tourLinger: 0,
   newCreatures: 0.5,
   risk: 0.5,
+  cores: 0.25,
   breathSeconds: 40,
   breathPeak: 0.5,
   bigPeak: 4,
@@ -714,6 +723,10 @@ export class Evolver {
     answer: Turn | null;
     /** Path 27: the answer in force. Null until the turn begins, then fixed. */
     turn: Turn | null;
+    /** Path 27: this creature is born from the core. The ride is not used. */
+    core: Core | null;
+    /** What was on screen as the leg began. */
+    here: Project;
   } | null = null;
   /** Path 27: the stand-in under the creature last arrived at. */
   private standIn: Project | null = null;
@@ -730,6 +743,33 @@ export class Evolver {
   // A single fence can span consecutive favorites. Time it from engagement,
   // independently of the route clock, and release it immediately on exit.
   private circleAge: number | null = null;
+
+  /** What the Orchestrator knows that the core needs. Set before every step. */
+  readonly coreView: CoreView = { steps: 1, sqrtWorldSize: 1, gathered: null };
+  private readonly pace = new Pace();
+  /** Ticks the physics ran in the last frame, as far as this side asked for them. */
+  private ran = 1;
+  /** Legs since the last core birth. */
+  private sinceCore = 9;
+  private unfinished: Project | null = null;
+
+  /** The core at work right now, if any. */
+  get core(): Core | null {
+    return this.running ? this.leg?.core ?? null : null;
+  }
+
+  /** Physics steps this frame should run: the studio's own, or more while the core is in fast forward. */
+  get steps(): number {
+    const core = this.core;
+    return this.ran = core ? core.steps(this.coreView.steps, this.pace.fast) : this.coreView.steps;
+  }
+
+  /** Stopped in the middle of a fall: the creature as it was, to be shown without the pull. Once. */
+  release(): Project | null {
+    const p = this.unfinished;
+    this.unfinished = null;
+    return p;
+  }
 
   /** 0 = manual/inactive, 2 = just outside the corners, 1 = final radius. */
   get pathCircle(): number {
@@ -1167,6 +1207,7 @@ export class Evolver {
   }
 
   stop(): void {
+    if (this.core?.phase === 'fall') this.unfinished = this.leg!.here;
     this.running = false;
   }
 
@@ -1417,7 +1458,16 @@ export class Evolver {
     const saved = to.project;
     let path: Tour22Path | Path27 | null = null;
     let trip: Trip | null = null;
-    if (mode === 'path27') {
+    let core: Core | null = null;
+    const born = mode === 'path27' && this.settings.cores > 0 ? coreBorn(saved) : null;
+    if (born && origin && (born.only || this.planned?.core)) {
+      // No crossing at all. The next leg still sets out from the stand-in.
+      core = new Core(born.ticks, CORE_STAY * this.settings.strideSeconds);
+      to = { ...to, project: ride27(saved, this.base!.configs[0]!.mutationSeed, this.incomingSpeeds) };
+      path = { code: '27-core', via: null, arrives: true, at: () => saved, mutation: () => saved.configs[0]!.mutationScale };
+      this.sinceCore = 0;
+    } else if (mode === 'path27') {
+      this.sinceCore += 1;
       try {
         const seed = this.base!.configs[0]!.mutationSeed;
         const from = origin && this.standIn ? this.standIn : here;
@@ -1459,9 +1509,12 @@ export class Evolver {
       saved,
       origin,
       answer: null,
-      turn: null,
+      turn: core ? { share: 1, order: 0 } : null,
+      core,
+      here,
     };
-    if (this.planned?.turn) this.leg.answer = this.planned.turn;
+    if (core) this.leg.answer = this.leg.turn;
+    else if (this.planned?.turn) this.leg.answer = this.planned.turn;
     else if (trip && this.rehearsal) {
       const leg = this.leg, answer = this.rehearsal(trip);
       if ('share' in answer) leg.answer = answer;
@@ -1485,7 +1538,8 @@ export class Evolver {
     this.guiding?.prepare({
       ahead: leg.saved, leaving: leg.to.key, from: leg.to.project,
       seed: this.base!.configs[0]!.mutationSeed, starts: this.incomingSpeeds,
-      family: familyOf(leg.saved), hop: this.rng() < this.settings.familyHop, fresh: this.rng() < this.settings.newCreatures, wild: this.rng() < this.settings.risk,
+      family: familyOf(leg.saved), hop: this.rng() < this.settings.familyHop, core: this.settings.cores > 0 ? this.sinceCore > 0 && this.rng() < this.settings.cores / Math.max(0.01, 1 - this.settings.cores) : undefined,
+      fresh: this.rng() < this.settings.newCreatures, wild: this.rng() < this.settings.risk,
       pool: this.pool.map(({ key, name, project, likes }) => ({ key, name, project, likes, family: familyOf(project) })),
     });
   }
@@ -1510,7 +1564,11 @@ export class Evolver {
     const cold = this.temperature.cold;
 
     const prev = this.genes.map((g) => [...g.x]);
-    const u = leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
+    if (leg.core) {
+      this.stepCore(leg, leg.core, dt);
+      if (leg.core.phase !== 'done') return this.current();
+    }
+    const u = leg.core ? 1 : leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
     if (u >= 1) {
       // ARRIVED: every gene on the planned target, then straight on.
       let arrived = leg.to;
@@ -1519,7 +1577,7 @@ export class Evolver {
       if (leg.mode === 'path27' && leg.path) {
         this.standIn = leg.to.project;
         this.lastOrder = leg.turn?.order ?? 0;
-        arrived = { ...arrived, project: toward(leg.to.project, leg.saved, leg.turn?.share ?? 0) };
+        arrived = { ...arrived, project: leg.core ? leg.saved : toward(leg.to.project, leg.saved, leg.turn?.share ?? 0) };
       } else this.standIn = null;
       this.arrived();
       this.legacyTwists = false;
@@ -1534,6 +1592,10 @@ export class Evolver {
       leg = this.leg!;
       leg.origin = reached;
       leg.u = Math.min(0.5, u - 1);
+      if (leg.core) {
+        this.stepCore(leg, leg.core, 0);
+        return this.current();
+      }
     } else {
       leg.u = u;
     }
@@ -1634,6 +1696,28 @@ export class Evolver {
     // rule, so steady twists can take over unseen.
     if (this.legacyTwists && leg.u >= 0.5) this.legacyTwists = false;
     return this.current();
+  }
+
+  /** One frame of a leg through the core: the old creature falling in, or the new one as saved. */
+  private stepCore(leg: NonNullable<Evolver['leg']>, core: Core, dt: number): void {
+    if (dt > 0) {
+      if (core.phase === 'emerge' && this.pace.fast > this.coreView.steps) this.pace.next(dt);
+      if (core.step(dt, this.ran, this.coreView)) {
+        this.legacyTwists = false;
+        this.hashHold = null;
+      }
+    }
+    const falling = core.phase === 'fall', shown = falling ? leg.here : leg.saved;
+    leg.u = this.w = core.u;
+    leg.frame = shown;
+    this.genes.forEach((g, i) => {
+      g.x = [...geneOf(shown, i)];
+      g.v = g.x.map(() => 0);
+    });
+    this.discrete = falling ? leg.fromDiscrete : discreteOf(shown);
+    this.cohortColor = falling ? leg.fromCohortColor : this.discrete.colorByCohort ? 1 : 0;
+    this.boundary = falling ? leg.fromBoundary : shown.world.boundaryConditions;
+    this.circleAge = null;
   }
 
   /** Advance the target point and every spring by `dt` seconds; return the project to show. */
@@ -1799,6 +1883,12 @@ export class Evolver {
         : this.legacyTwists
           ? baseConfig.mutationSeed
           : -Math.max(1e-6, Math.abs(baseConfig.mutationSeed));
+    const core = this.leg?.core;
+    if (core?.phase === 'fall') {
+      config['radialGravity'] = true;
+      config['gravityStrafe'] = core.pull;
+      config['globalForceMult'] = Number(config['globalForceMult']) * core.quiet;
+    }
     // THE SECOND VOICE (Orbit): the breath still fading out. Always written,
     // so a base that carried one never leaks it into what is shown now.
     const fading = this.settings.motion === 'breathe' ? this.breath.prev : null;
@@ -1831,6 +1921,7 @@ export class Evolver {
       planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path26' : this.leg.mode) : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
       share: this.leg?.mode === 'path27' ? this.leg.turn?.share ?? null : null,
+      core: this.leg?.core?.phase,
       newborn: this.leg !== null && this.newborns.has(this.leg.to.key),
       ahead: this.planned !== null,
       passedOver: this.planned?.passedOver ?? [],

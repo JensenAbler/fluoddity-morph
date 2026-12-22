@@ -45,9 +45,12 @@ IMPORT("exp") double js_exp(double); IMPORT("pow") double js_pow(double,double);
 #include <string.h>
 #define SIMD _Pragma("omp simd")
 #endif
+// core.c plays the same particles on a bigger field.
+#ifndef W
 #define W 96
 #define H 192
 #define N 10544
+#endif
 #define B 16
 #define SCALE 512.0f
 #define PX 362.0386f
@@ -243,7 +246,7 @@ __attribute__((export_name("grow"))) int grow(int ticks,int seed,float limit){
   if(!ready){tables();ready=1;}
   const float*h=sheet_;int G=(int)h[0];if(G<1||G>64||ticks/14>MAXW)return 0;
   Set S=SHEET(h);compile(K_,h+HEAD,G);return one(&S,K_,G,seed,ticks,0,limit,traits_);}
-#else
+#elif !defined(CORE)
 int main(int c,char**v){
   int ticks=c>1?atoi(v[1]):2380,seeds=c>2?atoi(v[2]):1,clump=c>3?atoi(v[3]):0;
   if(c>5){film=fopen(v[4],"wb");filmEvery=atoi(v[5]);}

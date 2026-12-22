@@ -68,6 +68,7 @@ const LEASH_SLIDERS: readonly SliderSpec[] = [
   { key: 'strideSeconds', label: 'stride', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds for the drift to travel from one favorite to the other. Longer = more committed, slower journeys' },
   { key: 'newCreatures', label: 'new creatures', min: 0, max: 1, step: 0.05, title: 'How many of the creatures Path 27 visits are ones nobody has seen before, bred while you watch. 0 plays only the attractors' },
   { key: 'risk', label: 'risk', min: 0, max: 1, step: 0.05, title: 'How many of the new creatures are wild: bred to look unlike anything seen lately, whether or not the judge thinks you will like them' },
+  { key: 'cores', label: 'cores', min: 0, max: 0.5, step: 0.05, title: 'How many stops are born from the core: everything falls together in fast forward, and creatures that only live when they start from a dense clump come out, exactly as saved. 0 never does this' },
   { key: 'linger', label: 'linger', min: 0, max: 1, step: 0.05, title: 'Extra time near favorites. Zero uses the original timing of the selected path' },
 ];
 

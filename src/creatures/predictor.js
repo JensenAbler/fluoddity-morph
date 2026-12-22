@@ -4,6 +4,7 @@
 //
 // Trained by tools/creatures/trainPredictor.py on children bred the way
 // genes.js breeds them, each grown and measured by tools/creatures/grow.c.
+import { coreBorn } from './coreBorn.js';
 import net from './predictorWeights.js';
 import { fingerprint } from './fingerprint.js';
 import { member, twist } from '../evolve/cohort26.js';
@@ -82,7 +83,9 @@ export function forecast(c) {
 const MEMBERS = 4;
 /** The same for any saved creature. One of many cohorts is the average of a few of its rules. */
 export function forecastProject(project) {
-  const c = { ...project.configs[0], ...project.world };
+  const c = { ...project.configs[0], ...project.world }, born = coreBorn(project);
+  // The net only knows scattered starts, where this one would lie still.
+  if (born) return portrait(born.traits, c);
   if (!(c.cohorts > 1) || !c.mutationScale) return forecast(c);
   const n = Math.min(MEMBERS, c.cohorts), all = Array.from({ length: n }, (_, g) =>
     forecast(member(c, twist(c.mutationSeed, Math.floor(g * Math.min(64, c.cohorts) / n)), c.mutationScale)));

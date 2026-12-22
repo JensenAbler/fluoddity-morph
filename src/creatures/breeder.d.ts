@@ -44,6 +44,8 @@ export interface Ask {
   readonly fresh: boolean;
   /** And a wild one, that owes little to what he already likes. */
   readonly wild?: boolean;
+  /** This one should be born from the core. Undefined: there are no cores, so treat those creatures like any other. */
+  readonly core?: boolean | undefined;
   readonly votes: readonly Vote[];
   readonly seen: readonly Portrait[];
   /** Key of the creature the trip leaves, and the stand-in it leaves as. */
@@ -55,6 +57,8 @@ export interface Ask {
 export interface Stop {
   readonly born?: Newborn;
   readonly key?: number;
+  /** Through the core, exactly as saved. */
+  readonly core?: boolean;
   readonly turn: Turn;
   /** Creatures the judge picked first, whose trip went still in rehearsal. */
   readonly passedOver: readonly string[];

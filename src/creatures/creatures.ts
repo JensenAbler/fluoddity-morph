@@ -142,9 +142,9 @@ export class Creatures implements Guide {
     const ready = this.ready;
     if (ready === null || (ready.from !== from && !ready.stop.born)) return null;
     this.ready = null;
-    const { born, key, passedOver } = ready.stop;
+    const { born, key, core, passedOver } = ready.stop;
     const turn = ready.from === from ? ready.stop.turn : null;
-    if (!born) return key === undefined ? null : { key, turn, passedOver };
+    if (!born) return key === undefined ? null : { key, turn, passedOver, ...(core && { core }) };
     this.count += 1;
     this.known.set(born.project, born.z);
     this.save();

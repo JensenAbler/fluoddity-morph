@@ -4,6 +4,7 @@
 import { conceive, conceiveWild } from './genes.js';
 import { TRAITS, forecast, inUnits, portrait } from './predictor.js';
 import { Judge, contrast, distance, pull } from './judge.js';
+import { coreBorn } from './coreBorn.js';
 import { foresee, ride27 } from '../evolve/path27.js';
 
 /** A wild one fails the rehearsal more often, so more of them get a turn. */
@@ -73,7 +74,9 @@ const trip = (ask, saved) => ({ from: ask.from, shown: ask.from, to: ride27(save
 
 /** Creatures to go to or to breed from: the same physics family as here, unless this is a hop. */
 function company(ask, least) {
-  const able = ask.pool.filter(p => p.likes > 0 && p.project.configs[0].rule.length === 80);
+  const able = ask.pool.filter(p => p.likes > 0 && p.project.configs[0].rule.length === 80 &&
+    // These lie still unless they come out of the core, and get their turn there.
+    !(ask.core !== undefined && coreBorn(p.project)?.only));
   const kin = able.filter(p => ask.hop || p.family === ask.family);
   return kin.length >= least ? kin : able;
 }
@@ -153,6 +156,11 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
  */
 export function nextStop(ask, grow, rng = Math.random) {
   const judge = new Judge(ask);
+  if (ask.core) {
+    // Nothing to rehearse: there is no crossing. Any physics family will do.
+    const clumps = ask.pool.filter(p => p.likes > 0 && p.key !== ask.leaving && coreBorn(p.project));
+    if (clumps.length) return { key: choose(clumps, clumps.map(p => p.likes * pull(judge, p.z)), rng).key, core: true, turn: { share: 1, order: 0 }, passedOver: [] };
+  }
   if (ask.fresh && grow) {
     const born = breed(ask, judge, grow, rng);
     if (born) return { born, turn: born.turn, passedOver: [] };
