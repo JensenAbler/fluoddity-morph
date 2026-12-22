@@ -51,6 +51,43 @@ function nudge(c, amount, rng) {
     axialForce: c.axialForce * by(0.5), lateralForce: c.lateralForce * by(0.5) };
 }
 
+/** Everything a newborn has in common: one cohort, no walls, no gravity, no respawning. */
+function born(c, rule, world, colors, rng) {
+  const lean = Math.log(world.trailPersistence / (1 - Math.min(0.9985, world.trailPersistence))) + 0.2 * gauss(rng);
+  return makeProject({
+    name: 'New', world: { ...world, trailPersistence: 1 / (1 + Math.exp(-lean)), boundaryConditions: WRAP },
+    configs: [{ ...c, rule, cohorts: 1, mutationScale: 0, mutationScale2: 0, mutationSeed2: 0, hazardRate: 0, initialConditions: 0,
+      cohortFences: false, colorByCohort: false, gravityForce: 0, gravityStrafe: 0, gravityTrails: 0, radialGravity: false, trailWeight: 1,
+      ...colors }] });
+}
+
+/**
+ * A wild child. Nothing about it is a small step: a leap is one creature's rule
+ * mutated hard, a chimera is half of one rule and half of another, and a mosaic
+ * takes every wave from a different creature. The physics come from yet another
+ * and are shaken too. Both picks return a random
+ * { name, project }.
+ */
+export function conceiveWild(pick, pickBody, rng) {
+  const way = rng(), a = pick(), b = pick(), body = pickBody();
+  const p = single(a.project, rng), q = single(b.project, rng), c = single(body.project, rng);
+  let how, amount, rule, parents;
+  if (way < 0.35) {
+    how = 'leap'; amount = 0.35 + 0.5 * rng(); parents = [a.name, body.name];
+    rule = mutate(p.rule, amount, every, rng);
+  } else if (way < 0.65) {
+    how = 'chimera'; amount = 0.05 + 0.25 * rng(); parents = [a.name, b.name];
+    rule = p.rule.slice();
+    for (const i of some(5, rng)) for (let k = 0; k < 8; k++) rule[8 * i + k] = q.rule[8 * i + k];
+    rule = mutate(rule, amount, every, rng);
+  } else {
+    how = 'mosaic'; amount = 0.05 + 0.25 * rng(); parents = [body.name];
+    rule = mutate(every.flatMap(i => single(pick().project, rng).rule.slice(8 * i, 8 * i + 8)), amount, every, rng);
+  }
+  return { how, amount, parents, project: born(nudge({ ...c }, 0.5, rng), rule, body.project.world,
+    { colorSensitivity: p.colorSensitivity, colorOffset: rng() }, rng) };
+}
+
 /**
  * One child of `a`, and of `b` when the way chosen needs a second parent.
  * `how` is mutation, cross (some centers are b's), blend (every center is in
@@ -84,11 +121,7 @@ export function conceive(a, b, rng, way = rng()) {
     rule = mutate(p.rule, amount, every, rng);
   }
   c = nudge(c, 0.15, rng);
-  const lean = Math.log(world.trailPersistence / (1 - Math.min(0.9985, world.trailPersistence))) + 0.2 * gauss(rng);
-  return { how, amount, project: makeProject({
-    name: 'New', world: { ...world, trailPersistence: 1 / (1 + Math.exp(-lean)), boundaryConditions: WRAP },
-    configs: [{ ...c, rule, cohorts: 1, mutationScale: 0, mutationScale2: 0, mutationSeed2: 0, hazardRate: 0, initialConditions: 0,
-      cohortFences: false, colorByCohort: false, gravityForce: 0, gravityStrafe: 0, gravityTrails: 0, radialGravity: false, trailWeight: 1,
-      colorSensitivity: rng() < 0.5 ? p.colorSensitivity : q.colorSensitivity,
-      colorOffset: (((p.colorOffset + 0.12 * gauss(rng)) % 1) + 1) % 1 }] }) };
+  return { how, amount, project: born(c, rule, world, {
+    colorSensitivity: rng() < 0.5 ? p.colorSensitivity : q.colorSensitivity,
+    colorOffset: (((p.colorOffset + 0.12 * gauss(rng)) % 1) + 1) % 1 }, rng) };
 }

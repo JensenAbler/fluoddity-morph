@@ -18,6 +18,9 @@ const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] 
 /** How far apart two creatures behave. Around 1 for two picked at random. */
 export const distance = (a, b) => { let s = 0; for (let k = 0; k < a.length; k++) s += (a[k] - b[k]) ** 2; return Math.sqrt(s / (2 * a.length)); };
 
+/** How different two creatures look, leaving out how they are driven. */
+export const contrast = (a, b) => { let s = 0; for (let k = 0; k < 20; k++) s += (a[k] - b[k]) ** 2; return Math.sqrt(s / 40); };
+
 const MEMORY = 40, FADE = 0.93, NEAR = 0.45;
 /** 1 for a creature just seen, down to 0 for one unlike anything lately. `seen` is oldest first. */
 export function familiarity(z, seen) {
@@ -33,7 +36,7 @@ export function familiarity(z, seen) {
  * How much more often than usual to visit a creature right now. Taste and
  * novelty lean on the choice. Neither ever rules a creature out.
  */
-export const pull = (judge, z) => Math.exp(1.2 * Math.max(-1, Math.min(1, judge.taste(z))) + 0.9 * (0.5 - judge.familiarity(z)));
+export const pull = (judge, z) => Math.exp(0.8 * Math.max(-1, Math.min(1, judge.taste(z))) + 1.5 * (0.5 - judge.familiarity(z)));
 
 export class Judge {
   /** `votes` are [portrait, 1 or -1] and `seen` are portraits, both oldest first. */

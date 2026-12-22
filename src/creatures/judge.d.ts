@@ -1,6 +1,7 @@
 import type { Portrait } from './predictor.js';
 export type Vote = readonly [Portrait, number];
 export function distance(a: Portrait, b: Portrait): number;
+export function contrast(a: Portrait, b: Portrait): number;
 export function familiarity(z: Portrait, seen: readonly Portrait[]): number;
 export function pull(judge: Judge, z: Portrait): number;
 export class Judge {

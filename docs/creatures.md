@@ -12,9 +12,27 @@ Jensen asked for a system that "steers us towards things that feel novel compare
 
 They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
 
+## Risk: tame and wild newborns
+
+Added Dec 22, 2026, after Jensen said "we need to take more risks, because a lot of this is feeling the same". He was right. His first 76 newborns were only 0.59 apart in looks, where two library creatures are 0.77 apart, and their expected rating was 0.86 where the library's is 0.10. The best of a thousand children by taste is always the same sort of extreme: fast, glittering, heavy-trailed. 75 of the 76 shared one physics family.
+
+- **Wild ones.** The **risk** slider sets what share of newborns are wild (0.5). A wild one is a *leap* (one rule mutated hard), a *chimera* (half of two rules) or a *mosaic* (each wave from a different creature), in a body from any physics family. Parents are drawn from the whole pool, liked or not. They are ranked by how unlike the last forty arrivals they look, and taste only holds back the ones it is sure he would hate. The limits on speed, texture and trails are looser. The ones on stillness are not, and the planner is just as strict.
+- **Tame ones** no longer gain anything from being liked beyond 0.6, their parents repeat less, and what was on lately counts for more in every pick.
+
+With his real votes and memory, 24 tries each, looks measured on the 20 traits:
+
+| | Before | Tame | Wild |
+|---|---|---|---|
+| How far apart they look (his 76: 0.59, library: 0.77) | 0.62 | 0.71 | 0.78 |
+| Distance to the nearest of his 76 | 0.27 | 0.31 | 0.45 |
+| Expected rating | 0.81 | 0.68 | 0.03 |
+
+An expected rating near zero is the point: those are the thumbs that teach the judge something. On four journeys (152 legs) one leg had a clear sudden stop (43% of particles, into Wild 13 · Peony × Brain Coral) and one just touched the 15% line. Four arrivals were mostly still for a moment. About three wild tries in ten found nothing that could arrive smoothly, before twice as many finalists were let through; then a pool creature plays instead.
+
 ## One stop, step by step
 
 1. **Conceive.** `genes.js` makes 1,000 children from creatures the judge fancies: a mutation, a cross of whole waves, a blend, or one creature's rule in another's physics.
+   A wild one is made differently (see above).
 2. **Forecast.** The predictor drops the ones that would sit still, fall apart into dust or repeat a creature we have. About one in five is left.
 3. **Rank.** The judge scores the rest on taste and on how unlike the last forty arrivals they would look.
 4. **Rehearse.** The planner plays the trip to the best ones. One that cannot arrive as itself without stopping the particles is passed over.

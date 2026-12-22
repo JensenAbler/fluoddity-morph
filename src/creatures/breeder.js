@@ -1,12 +1,13 @@
 // Where the three parts meet, for the trip after the one on screen. The judge
 // says where to go, the predictor says what a new creature would do there, and
 // the path planner plays the trip before anyone commits to it.
-import { conceive } from './genes.js';
+import { conceive, conceiveWild } from './genes.js';
 import { TRAITS, forecast, inUnits, portrait } from './predictor.js';
-import { Judge, distance, pull } from './judge.js';
+import { Judge, contrast, distance, pull } from './judge.js';
 import { foresee, ride27 } from '../evolve/path27.js';
 
-const BROOD = 1000, FINALISTS = 8, APART = 0.35, TRIES = 5;
+/** A wild one fails the rehearsal more often, so more of them get a turn. */
+const BROOD = 1000, FINALISTS = 8, WILD_FINALISTS = 16, APART = 0.35, TRIES = 5;
 /** Enough of a newborn has to come through for it to count as itself. */
 const WHOLE = [1, 0.8];
 /** Six in ten lively children need a stand-in for the ride, and fewer than half of those arrive whole. */
@@ -22,8 +23,14 @@ const ENOUGH = 2, PATIENCE = 9000, LIMIT = 15000;
  */
 const LIMITS = { still: [0, 0.4], stillest: [0, 0.6], stop: [0, 0.1], speed: [0.55, 9], flow: [0.65, 1], grain: [-0.9, 4], clump: [-1.1, 3.7],
   mass: [-2.2, 2.7], churn: [0.05, 9], roam: [0.14, 9], wander: [0.33, 9], fade: [-0.25, 9], signal: [-4.3, 9] };
-const GATES = Object.entries(LIMITS).map(([t, [lo, hi]]) => [TRAITS.indexOf(t), inUnits(t, lo) - 1e-9, inUnits(t, hi) + 1e-9]);
-export const lively = z => GATES.every(([k, lo, hi]) => z[k] >= lo && z[k] <= hi);
+/**
+ * A wild one still has to keep moving. How slow, how fine and how pale it may be is left
+ * much more open. Past the caps on grain and clump everything gathers into a few dots and the screen goes black. */
+const LOOSE = { ...LIMITS, speed: [0.3, 9], flow: [0.4, 1], grain: [-1.8, 4.5], clump: [-2, 4.2], mass: [-3, 4], churn: [0.02, 9],
+  roam: [0.07, 9], wander: [0.17, 9], fade: [-0.5, 9], signal: [-5.5, 9] };
+const gates = limits => Object.entries(limits).map(([t, [lo, hi]]) => [TRAITS.indexOf(t), inUnits(t, lo) - 1e-9, inUnits(t, hi) + 1e-9]);
+const GATES = gates(LIMITS), WILD = gates(LOOSE);
+export const lively = (z, wild = false) => (wild ? WILD : GATES).every(([k, lo, hi]) => z[k] >= lo && z[k] <= hi);
 
 /**
  * Closer than this to a creature in the pool and it is not a new one. The ones
@@ -32,11 +39,27 @@ export const lively = z => GATES.every(([k, lo, hi]) => z[k] >= lo && z[k] <= hi
 const NEW = 0.24;
 /** How much novelty counts beside taste, which runs from about -1 to 1. */
 const NOVELTY = 0.8;
+/**
+ * Liked is liked. Without this the best of a thousand is always the most
+ * extreme one: on Dec 22, 76 newborns in a row were fast, glittering and
+ * heavy-trailed, and Jensen said "a lot of this is feeling the same".
+ */
+const ENOUGH_TASTE = 0.6;
+/** A wild one has to look at least this unlike each recent arrival to get full marks. */
+const STRANGE = 0.9;
 
 /** What the judge makes of a newborn right now: liked, and unlike what was on lately. Null: there is one like it already. */
 export function appeal(judge, z, library, mood) {
   for (const other of library) if (distance(z, other) < NEW) return null;
-  return judge.taste(z, mood) + NOVELTY * (1 - judge.familiarity(z));
+  return Math.min(ENOUGH_TASTE, judge.taste(z, mood)) + NOVELTY * (1 - judge.familiarity(z));
+}
+
+/** The same for a wild one. Strangeness leads, and taste can only hold it back. */
+export function strangeness(judge, z, library) {
+  for (const other of library) if (distance(z, other) < NEW) return null;
+  let near = STRANGE;
+  for (const other of judge.seen) near = Math.min(near, contrast(z, other));
+  return near + 0.3 * Math.min(0, judge.taste(z));
 }
 
 function choose(items, weights, rng) {
@@ -68,25 +91,37 @@ function company(ask, least) {
 export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
   const began = Date.now(), mood = judge.mood(rng), parents = company(ask, 6);
   if (!parents.length) return null;
-  const weights = parents.map(p => p.likes * pull(judge, p.z));
-  const library = ask.pool.map(p => p.z);
+  const weights = parents.map(p => Math.sqrt(p.likes) * pull(judge, p.z));
+  const library = ask.pool.map(p => p.z), wild = !!ask.wild;
+  const score = z => wild ? strangeness(judge, z, library) : appeal(judge, z, library, mood);
+  // A wild one can come from anything in the pool, liked or not, and gets its
+  // body from any physics family: eight in ten creatures share just one.
+  const anyone = ask.pool.filter(p => p.project.configs[0].rule.length === 80), any = list => list[Math.floor(rng() * list.length)];
+  const families = [...new Set(anyone.map(p => p.family))].map(f => anyone.filter(p => p.family === f));
+  const pick = () => any(anyone), body = () => any(rng() < 0.5 ? any(families) : anyone);
 
   const good = [];
   for (let n = 0; n < brood; n++) {
-    const a = choose(parents, weights, rng), b = choose(parents, weights, rng);
-    const child = conceive(a.project, b.project, rng);
+    let child;
+    if (wild) child = conceiveWild(pick, body, rng);
+    else {
+      const a = choose(parents, weights, rng), b = choose(parents, weights, rng);
+      child = conceive(a.project, b.project, rng);
+      child.parents = a === b || child.how === 'mutation' ? [a.name] : [a.name, b.name];
+    }
     const c = { ...child.project.configs[0], ...child.project.world };
     const z = forecast(c);
-    if (!z.every(Number.isFinite) || !lively(z)) continue;
-    const score = appeal(judge, z, library, mood);
-    if (score !== null) good.push({ ...child, c, z, score, parents: a === b || child.how === 'mutation' ? [a.name] : [a.name, b.name] });
+    if (!z.every(Number.isFinite) || !lively(z, wild)) continue;
+    const s = score(z);
+    // A little luck, so that equals do not always come in the same order.
+    if (s !== null) good.push({ ...child, c, z, score: s + 0.05 * rng() });
   }
-  for (const x of good) if (ride27(x.project, ask.seed, ask.starts) !== x.project) x.score -= DETOUR;
+  for (const x of good) if (ride27(x.project, ask.seed, ask.starts) !== x.project) x.score -= wild ? DETOUR / 2 : DETOUR;
   good.sort((x, y) => y.score - x.score);
   const finalists = [];
   for (const x of good) {
     if (finalists.every(f => distance(f.z, x.z) > APART)) finalists.push(x);
-    if (finalists.length === FINALISTS) break;
+    if (finalists.length === (wild ? WILD_FINALISTS : FINALISTS)) break;
   }
 
   const grown = [];
@@ -99,19 +134,20 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
     if (!smooth || !turn.share) continue;
     const traits = grow(x.c, { seed: 1 + Math.floor(rng() * 1e6) });
     if (!traits) continue;
-    const z = portrait(traits, x.c), score = lively(z) ? appeal(judge, z, library, mood) : null;
-    if (score !== null) grown.push({ ...x, turn, forecast: x.z, z, score });
+    const z = portrait(traits, x.c), s = lively(z, wild) ? score(z) : null;
+    if (s !== null) grown.push({ ...x, turn, forecast: x.z, z, score: s });
   }
   const x = grown.sort((x, y) => y.score - x.score)[0];
-  return x ? { project: x.project, how: x.how, amount: x.amount, parents: x.parents, z: x.z, forecast: x.forecast, turn: x.turn,
+  return x ? { project: x.project, wild, how: x.how, amount: x.amount, parents: x.parents, z: x.z, forecast: x.forecast, turn: x.turn,
     score: x.score, taste: judge.taste(x.z), doubt: judge.doubt(x.z), familiar: judge.familiarity(x.z),
     passed: good.length / brood, tried, grown: grown.length, ms: Date.now() - began } : null;
 }
 
 /**
  * The next stop after `ask.from`. `ask` is { pool: [{ key, name, project,
- * likes, family, z }], family, hop, fresh, votes, seen, leaving, from, seed,
- * starts }. With `fresh`, a newborn if one turns out well. Otherwise the
+ * likes, family, z }], family, hop, fresh, wild, votes, seen, leaving, from, seed,
+ * starts }. With `fresh`, a newborn if one turns out well,
+ * and with `wild` a far stranger one. Otherwise the
  * judge's pick from the pool, and its next pick if the planner's trip goes
  * still. Returns { born } or { key, turn }, with the names passed over.
  */

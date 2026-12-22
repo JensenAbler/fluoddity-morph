@@ -148,7 +148,7 @@ export class Creatures implements Guide {
     this.count += 1;
     this.known.set(born.project, born.z);
     this.save();
-    const name = `New ${String(this.count)} · ${born.parents.map((p) => p.replace(/ · .*/, '')).join(' × ')}`;
+    const name = `${born.wild ? 'Wild' : 'New'} ${String(this.count)} · ${born.parents.map((p) => p.replace(/ · .*/, '')).join(' × ')}`;
     this.onBirth?.(name, born);
     return { born: { name, newborn: born }, turn, passedOver };
   }

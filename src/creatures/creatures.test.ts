@@ -5,7 +5,7 @@ import { fromDocument } from '../config/persistence.ts';
 import { makeProject, type Project } from '../project/project.ts';
 import { Evolver, familyOf, type Guide, type NextStop } from '../evolve/evolve.ts';
 import { ride27 } from '../evolve/path27.js';
-import { appeal, breed, lively, nextStop, type Ask, type Newborn } from './breeder.js';
+import { appeal, breed, lively, nextStop, type Ask, type Newborn, strangeness } from './breeder.js';
 import { Creatures, type Scout } from './creatures.ts';
 import { loadGrower } from './grower.js';
 import { Judge, distance, familiarity, pull } from './judge.js';
@@ -112,6 +112,21 @@ test('the breeder brings a lively newborn that the planner can deliver', () => {
   assert.ok(born.turn.share >= .8);
   assert.ok(born.parents.every((name) => pool.some((p) => p.name === name)));
   assert.ok(pool.every((p) => distance(p.z, born.z) > .2));
+});
+
+test('a wild one still moves and arrives, and is not ranked by taste', () => {
+  const born = breed(ask({ wild: true }), new Judge(), grow, random(12), 300);
+  assert.ok(born !== null);
+  assert.equal(born.wild, true);
+  assert.ok(['leap', 'chimera', 'mosaic'].includes(born.how));
+  assert.ok(lively(born.z, true));
+  assert.ok(born.turn.share >= .8);
+  assert.ok(pool.every((p) => distance(p.z, born.z) > .2));
+  // Beside a recent arrival, the far one wins, however well liked the near one is.
+  const judge = new Judge(), a = pool[0]!.z, far = pool.map((p) => p.z).sort((x, y) => distance(y, a) - distance(x, a))[0]!;
+  judge.saw(a);
+  for (let i = 0; i < 5; i++) judge.learn(a, 1);
+  assert.ok(strangeness(judge, far, [])! > strangeness(judge, a, [])!);
 });
 
 test('without a simulator the next stop comes from the pool, never where we are', () => {

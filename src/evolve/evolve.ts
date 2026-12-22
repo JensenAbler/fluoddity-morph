@@ -352,6 +352,8 @@ export interface EvolveSettings {
   tourLinger: number;
   /** 0..1, Path 27: the share of destinations that are creatures nobody has seen before. */
   newCreatures: number;
+  /** 0..1, Path 27: the share of new creatures that are wild, bred to be unlike anything seen lately. */
+  risk: number;
   /** Breathe mode: seconds for one ordinary breath out and back in. */
   breathSeconds: number;
   /** Breathe mode: how far an ordinary breath takes the mutation scale. */
@@ -406,6 +408,7 @@ export const DEFAULT_SETTINGS: EvolveSettings = {
   linger: 0.4,
   tourLinger: 0,
   newCreatures: 0.5,
+  risk: 0.5,
   breathSeconds: 40,
   breathPeak: 0.5,
   bigPeak: 4,
@@ -1482,7 +1485,7 @@ export class Evolver {
     this.guiding?.prepare({
       ahead: leg.saved, leaving: leg.to.key, from: leg.to.project,
       seed: this.base!.configs[0]!.mutationSeed, starts: this.incomingSpeeds,
-      family: familyOf(leg.saved), hop: this.rng() < this.settings.familyHop, fresh: this.rng() < this.settings.newCreatures,
+      family: familyOf(leg.saved), hop: this.rng() < this.settings.familyHop, fresh: this.rng() < this.settings.newCreatures, wild: this.rng() < this.settings.risk,
       pool: this.pool.map(({ key, name, project, likes }) => ({ key, name, project, likes, family: familyOf(project) })),
     });
   }

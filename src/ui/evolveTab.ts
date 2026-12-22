@@ -67,6 +67,7 @@ const LEASH_SLIDERS: readonly SliderSpec[] = [
   { key: 'familyHop', label: 'family hops', min: 0, max: 1, step: 0.05, title: 'Chance of choosing the next favorite from a different physics family' },
   { key: 'strideSeconds', label: 'stride', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds for the drift to travel from one favorite to the other. Longer = more committed, slower journeys' },
   { key: 'newCreatures', label: 'new creatures', min: 0, max: 1, step: 0.05, title: 'How many of the creatures Path 27 visits are ones nobody has seen before, bred while you watch. 0 plays only the attractors' },
+  { key: 'risk', label: 'risk', min: 0, max: 1, step: 0.05, title: 'How many of the new creatures are wild: bred to look unlike anything seen lately, whether or not the judge thinks you will like them' },
   { key: 'linger', label: 'linger', min: 0, max: 1, step: 0.05, title: 'Extra time near favorites. Zero uses the original timing of the selected path' },
 ];
 

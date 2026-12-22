@@ -5,7 +5,9 @@ import type { Portrait } from './predictor.js';
 /** A creature nobody has seen before, and how it came to be. */
 export interface Newborn {
   readonly project: Project;
-  readonly how: 'mutation' | 'cross' | 'blend' | 'transplant';
+  /** Bred for strangeness instead of taste. */
+  readonly wild?: boolean;
+  readonly how: 'mutation' | 'cross' | 'blend' | 'transplant' | 'leap' | 'chimera' | 'mosaic';
   readonly amount: number;
   readonly parents: readonly string[];
   /** Its portrait as grown, and as the predictor expected it. */
@@ -40,6 +42,8 @@ export interface Ask {
   readonly hop: boolean;
   /** This one should be a creature nobody has seen. */
   readonly fresh: boolean;
+  /** And a wild one, that owes little to what he already likes. */
+  readonly wild?: boolean;
   readonly votes: readonly Vote[];
   readonly seen: readonly Portrait[];
   /** Key of the creature the trip leaves, and the stand-in it leaves as. */
@@ -56,7 +60,9 @@ export interface Stop {
   readonly passedOver: readonly string[];
 }
 export type Grow = (config: object, options?: { seed?: number; limit?: number; ticks?: number }) => number[] | null;
-export function lively(z: Portrait): boolean;
+/** How unlike the recent arrivals a creature looks, held back only by taste it would clearly fail. Null: there is one like it already. */
+export function strangeness(judge: Judge, z: Portrait, library: readonly Portrait[]): number | null;
+export function lively(z: Portrait, wild?: boolean): boolean;
 export function appeal(judge: Judge, z: Portrait, library: readonly Portrait[], mood?: readonly number[]): number | null;
 export function breed(ask: Ask, judge: Judge, grow: Grow, rng?: () => number, brood?: number): Newborn | null;
 export function nextStop(ask: Ask, grow: Grow | null, rng?: () => number): Stop | null;
