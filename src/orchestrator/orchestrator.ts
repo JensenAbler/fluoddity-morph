@@ -174,6 +174,7 @@ import { ReversalGuard, guardConfig } from '../telemetry/reversalGuard.ts';
 import { PictureProbe } from '../telemetry/pictureProbe.ts';
 import { UiUsage } from '../telemetry/uiUsage.ts';
 import { workerRehearsal } from '../evolve/rehearsal.ts';
+import { Creatures, workerScout } from '../creatures/creatures.ts';
 import { HOME_CATEGORY, SEED_LIKES } from '../evolve/seedPool.ts';
 import {
   FAVORITES_CATEGORY,
@@ -426,6 +427,8 @@ export class Orchestrator implements CommandBus {
    * The pool persists in localStorage; everything else is session state.
    */
   private readonly evolver = new Evolver();
+  /** The creature judge, and the worker that breeds and looks ahead for it. */
+  private readonly creatures = new Creatures(workerScout());
   /** Cohort colour fade, held after Evolve stops. See `cohortFadeHold.ts`. */
   private cohortFade = 0;
   /** Evolve's motion-driven play rate last frame; null = motion not in charge. */
@@ -909,6 +912,12 @@ export class Orchestrator implements CommandBus {
     });
     if (opts.pathVersion) orchestrator.evolver.settings.motion = opts.pathVersion;
     orchestrator.evolver.rehearsal = workerRehearsal();
+    orchestrator.evolver.guide = orchestrator.creatures;
+    orchestrator.creatures.onBirth = (name, born) => {
+      const { project, ...rest } = born;
+      orchestrator.telemetry.event('newborn', { creature: name, ...rest, z: born.z.map(r2), forecast: born.forecast.map(r2),
+        config: numbers(project.configs[0]!), world: numbers(project.world) });
+    };
     if (opts.motionFeedback) {
       try {
         orchestrator.motionTrace = new MotionTrace(opts.device);
@@ -3780,12 +3789,29 @@ export class Orchestrator implements CommandBus {
 
       case 'logMark': {
         const note = command.note?.trim().slice(0, 500);
+        // Around an arrival a thumb is about the creature. On the way it is
+        // about the transition. The judge only hears the first kind.
+        const about = this.evolver.subject;
+        const vote = command.mark === 'up' ? 1 : command.mark === 'down' ? -1 : 0;
+        if (about !== null && vote !== 0) this.creatures.vote(about, vote);
         const motion = this.evolver.running && this.motionTrace
           ? this.motionTrace.at(command.tappedAt ?? performance.now()) : undefined;
         this.telemetry.mark(command.mark, note, {
           ...this.snapshot(), ...(motion ? { motion } : {}),
+          about: about === null ? 'transition' : 'creature',
+          ...(about === null ? {} : { creature: about.name, portrait: this.creatures.portrait(about.project).map(r2) }),
         });
-        const message = command.mark === 'up' ? '👍 marked' : command.mark === 'down' ? '👎 marked' : '📝 noted';
+        if (command.like === true) {
+          if (about === null) this.dispatch({ kind: 'evolveLike' });
+          else {
+            const known = this.evolver.byKey(about.key);
+            if (known === null) this.evolver.keep(about);
+            else this.evolver.setLikes(about.key, known.likes + 1);
+            this.persistPool();
+          }
+        }
+        const message = command.mark === 'note' ? '📝 noted'
+          : `${command.mark === 'up' ? '👍' : '👎'} ${about?.name ?? 'this transition'}`;
         const extra = motion?.frames.length ? ' · motion included' : ' · no motion samples';
         this.notify(motion ? message + extra : message);
         return;
@@ -4921,3 +4947,10 @@ function asRecord(
   }
   return out;
 }
+
+/** Every number of a config or world, rounded for the log, rule included. */
+function numbers(source: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(source).map(([k, v]: [string, unknown]) =>
+    [k, typeof v === 'number' ? r4(v) : Array.isArray(v) ? v.map((x) => r4(Number(x))) : v]));
+}
+const r2 = (v: number): number => Math.round(v * 100) / 100;

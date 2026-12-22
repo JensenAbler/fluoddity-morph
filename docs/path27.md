@@ -1,6 +1,6 @@
 # Path 27: creatures arrive as themselves where they can
 
-Open it with `?path=27`, or pick **Path — 27** in the Evolve panel. Path 26 is still the default. Jensen asked for this on Dec 21, 2026: keep Path 26's smooth ride, no stops, but don't "sand off the edges of things that can still fit".
+The default since Dec 22, 2026. `?path=26` opens the one before. Jensen asked for this on Dec 21, 2026: keep Path 26's smooth ride, no stops, but don't "sand off the edges of things that can still fit".
 
 ## Why
 
@@ -15,6 +15,10 @@ The swap is small in rule space. The median stand-in sits 1.6 away from its save
 3. **A rehearsal decides how much comes back.** `trial27.js` plays the end of that exact trip with 659 particles on the CPU, from three starting fields, in a worker. It tries 100%, 80%, 60%, 40% and 20% and keeps the first that is no stiller than the limits, or than Path 26 on the same trip. If nothing passes, or the answer is late, the stand-in stays.
 
 The logs carry `evolve.share`: null before the turn, then the share in force.
+
+## Looking ahead
+
+Since Dec 22 the trip is also played *before* the destination is settled (`foresee`), while the leg before it is still on screen. A trip that goes mostly still, or stops many particles of a cohort at once, is turned down and the next pick gets its turn. The planner's own learned cost could not do this job: across 232 simulated legs it had no relation to which ones stopped (rank correlation 0.04). The rehearsal does: it flagged 12 of the 15 arrivals that went still in four tours, and turned down a quarter of all trips. Who does the picking is in `creatures.md`.
 
 ## What the simulation says
 

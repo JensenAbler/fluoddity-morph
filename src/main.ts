@@ -239,11 +239,11 @@ async function start(): Promise<void> {
       'Include up to six seconds of simulated particle motion, trail values and transition rules with each feedback mark this visit? The site sends them to the studio log only when you mark a moment. Cancel for ordinary feedback.',
     ),
     pathVersion: params.get('path') === 'classic' ? 'classic'
-      : params.get('path') === '27' ? 'path27'
+      : params.get('path') === '26' ? 'path'
       : params.get('path') === '22' ? 'tour22'
       : params.get('path') === '23' ? 'path23'
       : params.get('path') === '24' ? 'path24'
-      : params.get('path') === '25' ? 'path25' : 'path',
+      : params.get('path') === '25' ? 'path25' : 'path27',
     ...(openWith !== undefined ? { openWith } : {}),
     // `?name=`. Display only, and applies on every path -- see the option.
     ...(urlOptions.name !== null ? { projectName: urlOptions.name } : {}),

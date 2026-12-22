@@ -95,9 +95,13 @@ const STOP = 0.2;
 const HISTORIES = [1, 2, 3];
 const KEYS = ['all', 'still', 'stop'];
 
-function perform(trip, path, turn, history, limit) {
-  const { to, saved, seed } = trip;
-  const field = new Field(history), worst = { all: 0, still: 0, stop: 0 };
+/**
+ * One history of the end of a trip, or of all of it when `from` is 0. `worst`
+ * covers the turn and what follows, and `way` everything since the start.
+ */
+function perform(trip, path, turn, history, limit, from = FROM) {
+  const { to, saved, seed } = trip, ride = Math.round((1 - from) * LEG);
+  const field = new Field(history), worst = { all: 0, still: 0, stop: 0 }, way = { all: 0, allStop: 0 };
   let twists = [], state = null;
   const show = p => {
     const c = p.configs[0];
@@ -105,23 +109,24 @@ function perform(trip, path, turn, history, limit) {
     state = { ...c, ...p.world };
   };
   const b = to.configs[0], y = saved.configs[0];
-  for (let k = 1 - SETTLE; k <= RIDE + PAUSE + OUT; k++) {
-    if (k <= 1) show(path.at(FROM, turn));
+  for (let k = 1 - SETTLE; k <= ride + PAUSE + OUT; k++) {
+    if (k <= 1) show(path.at(from, turn));
     // The planner moves slowly. Every other tick is plenty.
-    else if (k <= RIDE) { if (k % 2 === 0) show(path.at(FROM + k / LEG, turn)); }
-    else if (k > RIDE + PAUSE && k % 2 === 0) {
-      const q = lanes((RIDE + PAUSE + OUT - k) / OUT, turn.order);
+    else if (k <= ride) { if (k % 2 === 0) show(path.at(from + k / LEG, turn)); }
+    else if (k > ride + PAUSE && k % 2 === 0) {
+      const q = lanes((ride + PAUSE + OUT - k) / OUT, turn.order);
       state = { ...state, rule: b.rule.map((v, i) => v + turn.share * q[i % 8 === 6 ? 1 : 0] * (y.rule[i] - v)) };
     }
     if (!field.step(state, state.rule, twists)) return null;
     if (k % WINDOW) continue;
     const m = field.close(twists.length);
+    if (k > 0) for (const key of ['all', 'allStop']) way[key] = Math.max(way[key], m[key]);
     // Before the turn begins the two rides are one and the same.
-    if (k < RIDE - OUT) continue;
+    if (k < ride - OUT) continue;
     for (const key of KEYS) worst[key] = Math.max(worst[key], m[key]);
-    if (limit && !within(worst, limit)) return worst;
+    if (limit && !within(worst, limit)) break;
   }
-  return worst;
+  return { worst, way };
 }
 
 const within = (m, limit) => KEYS.every(k => m[k] <= limit[k]);
@@ -132,30 +137,61 @@ export function audition(trip, turn = NONE, limit = null, path = route(trip)) {
   for (const h of HISTORIES) {
     const run = perform(trip, path, turn, h, limit);
     if (run === null) return null;
-    for (const k of KEYS) worst[k] = Math.max(worst[k], run[k]);
+    for (const k of KEYS) worst[k] = Math.max(worst[k], run.worst[k]);
     if (limit && !within(worst, limit)) return worst;
   }
   return worst;
 }
 
 const route = t => planPath27(t.from, t.shown, t.to, t.saved, t.starts, t.departure);
+const WHOLE = { share: 1, order: 0 };
+const playable = (trip) => trip.to.configs[0].rule.length === 80 &&
+  Math.max(trip.to.configs[0].cohorts, trip.from.configs[0].cohorts) <= MAX_COHORTS;
 
-/** The largest share of `saved` that keeps everything moving, and in which order. */
-export function rehearse(trip) {
-  const c = trip.to.configs[0];
-  if (same(c, trip.saved.configs[0])) return { share: 1, order: 0 };
-  if (c.rule.length !== 80 || Math.max(c.cohorts, trip.from.configs[0].cohorts) > MAX_COHORTS) return NONE;
-  const path = route(trip);
-  if (!path) return NONE;
+/** The largest of `shares` that keeps the arrival about as lively as the stand-in did, `now`. */
+function comeback(trip, path, now, shares) {
+  if (same(trip.to.configs[0], trip.saved.configs[0])) return WHOLE;
   // Some stand-ins have quiet patches of their own. Do not ask the save to be
   // livelier than Path 26 on the same trip. Where Path 26 itself mostly stops
   // here, this cannot tell better from worse.
-  const now = audition(trip, NONE, null, path);
   if (!now || now.all > 0.5) return NONE;
   const limit = { all: Math.max(STILL, now.all), still: Math.max(GROUP_STILL, now.still), stop: Math.max(STOP, now.stop) };
-  for (const share of SHARES) for (const order of [0, 1, 2]) {
+  for (const share of shares) for (const order of [0, 1, 2]) {
     const m = audition(trip, { share, order }, limit, path);
     if (m && within(m, limit)) return { share, order };
   }
   return NONE;
+}
+
+/** The largest share of `saved` that keeps everything moving, and in which order. */
+export function rehearse(trip) {
+  if (same(trip.to.configs[0], trip.saved.configs[0])) return WHOLE;
+  const path = playable(trip) ? route(trip) : null;
+  return path ? comeback(trip, path, audition(trip, NONE, null, path), SHARES) : NONE;
+}
+
+/** A trip is a bad one if this many particles are ever at rest, or stop within a quarter of a second. */
+const BAD = { all: 0.5, allStop: 0.2 };
+
+/**
+ * Play a trip from start to finish before anyone commits to it. `good` is
+ * whether Path 26's ride gets there without stalling, `turn` how much of the
+ * saved creature can come back at the end, and `cost` how bad a bad one is.
+ *
+ * Checked against 273 legs of the studio's evolver played on a field 16 times
+ * the size: it turns down 30% of trips, and 21 of the 25 on which particles
+ * came to a stop. `shares` are the ones worth trying, most first.
+ */
+export function foresee(trip, shares = SHARES) {
+  const whole = same(trip.to.configs[0], trip.saved.configs[0]);
+  const path = playable(trip) ? route(trip) : null;
+  if (!path) return { good: true, turn: whole ? WHOLE : NONE, cost: 0 };
+  const now = { all: 0, still: 0, stop: 0 };
+  for (const h of HISTORIES) {
+    const run = perform(trip, path, NONE, h, null, 0);
+    if (run === null) return { good: false, turn: NONE, cost: 9 };
+    if (run.way.all > BAD.all || run.way.allStop > BAD.allStop) return { good: false, turn: NONE, cost: run.way.all + 2 * run.way.allStop };
+    for (const k of KEYS) now[k] = Math.max(now[k], run.worst[k]);
+  }
+  return { good: true, turn: comeback(trip, path, now, shares), cost: 0 };
 }

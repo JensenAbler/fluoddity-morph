@@ -547,7 +547,9 @@ export type Command =
    */
   | { readonly kind: 'setDiagnostics'; readonly heat?: boolean; readonly probes?: boolean }
   /** 👍 / 👎 / 📝: log a verdict on what is on screen, with a full snapshot. */
-  | { readonly kind: 'logMark'; readonly mark: 'up' | 'down' | 'note'; readonly note?: string; readonly tappedAt?: number };
+  | { readonly kind: 'logMark'; readonly mark: 'up' | 'down' | 'note'; readonly note?: string; readonly tappedAt?: number;
+      /** A thumbs-up that also keeps what it is about. */
+      readonly like?: boolean };
 
 /** Every `Command`'s `kind`, for exhaustiveness assertions in tests. */
 export type CommandKind = Command['kind'];

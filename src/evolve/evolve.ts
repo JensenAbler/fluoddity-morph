@@ -48,6 +48,7 @@ import { planPath24 } from './path24.js';
 import { planPath25, passingTarget } from './path25.js';
 import { planPath26, target26 } from './path26.js';
 import { NONE, SPAN, planPath27, ride27, toward, type Path27, type Trip, type Turn } from './path27.js';
+import type { Ask, Member, Newborn } from '../creatures/breeder.js';
 
 export const RULE_GENES = 10;
 const FLOATS_PER_CENTER = 8;
@@ -234,7 +235,7 @@ export type SpeedMode = 'static' | 'fluid';
  *
  *   path27   Path 26's ride, but each creature turns into its saved self around
  *            the arrival, as far as a rehearsal says it can without stopping.
- *   path     Use one learned motion model to select a continuous route.
+ *   path     Path 26: one learned motion model selects a continuous route.
  *   path25   Use the previous shared model without cohort forecasting.
  *   path24   Use Path 24 to ease group stops, starts and changes of direction.
  *   path23   Rank routes with the Path 23 motion model.
@@ -252,6 +253,48 @@ export type SpeedMode = 'static' | 'fluid';
  *          down on the new one. Re-rolls and hops both happen unseen.
  */
 export type MotionMode = 'path27' | 'path' | 'path25' | 'path24' | 'path23' | 'tour22' | 'classic' | 'leash' | 'breathe';
+
+/** One creature, as something to have an opinion about. */
+export interface Subject {
+  readonly key: number;
+  readonly name: string;
+  readonly project: Project;
+  /** How it came to be, when it was bred during this visit. */
+  readonly born: Newborn | null;
+}
+
+/** Where to go next, worked out while the last trip was still on screen. */
+export interface NextStop {
+  /** A creature from the pool, by key, or one that has just been bred. */
+  readonly key?: number;
+  readonly born?: { readonly name: string; readonly newborn: Newborn };
+  /** The rehearsal's answer for this very trip, or null when it was for another. */
+  readonly turn: Turn | null;
+  /** Creatures whose trip went still in rehearsal, and so were passed over. */
+  readonly passedOver: readonly string[];
+}
+
+/**
+ * Who decides where Path 27 goes: the creature judge, with the breeder and the
+ * planner's look ahead behind it (`creatures/creatures.ts`). Without a guide,
+ * or when it is not ready in time, the next favorite is picked by likes.
+ */
+export interface Guide {
+  /** How much more often than usual to visit this creature right now. */
+  pull(project: Project): number;
+  /** This creature has just been arrived at. */
+  saw(project: Project): void;
+  /** Work out the stop after `ahead`, which is where the leg that is starting goes. */
+  prepare(ask: Omit<Ask, 'votes' | 'seen' | 'pool'> & { readonly ahead: Project; readonly pool: readonly Omit<Member, 'z'>[] }): void;
+  /** The answer for the trip that leaves `from`, once, if it is ready. */
+  take(from: Project | null): NextStop | null;
+}
+/**
+ * Around an arrival a creature is on screen as itself. A thumb given in this
+ * part of a leg is about the creature, and any other is about the transition.
+ */
+const STILL_HERE = 0.28;
+const ALREADY_THERE = 0.76;
 
 /** The two current planners. They share fences, edges and cohort handling. */
 const current = (mode: MotionMode): boolean => mode === 'path' || mode === 'path27';
@@ -307,6 +350,8 @@ export interface EvolveSettings {
   linger: number;
   /** Extra easing on top of the learned timing. Zero plays the original curve. */
   tourLinger: number;
+  /** 0..1, Path 27: the share of destinations that are creatures nobody has seen before. */
+  newCreatures: number;
   /** Breathe mode: seconds for one ordinary breath out and back in. */
   breathSeconds: number;
   /** Breathe mode: how far an ordinary breath takes the mutation scale. */
@@ -339,8 +384,8 @@ export interface EvolveSettings {
 }
 
 export const DEFAULT_SETTINGS: EvolveSettings = {
-  // Path by default (Jensen, Nov 20 2026), was Breathe.
-  motion: 'path',
+  // Path by default (Jensen, Nov 20 2026), was Breathe. Path 27 since Dec 21.
+  motion: 'path27',
   // Quick enough to SEE on first press: the rule genes (glacial in the layered
   // arrangement) take ~25s to reach a favorite rather than over a minute.
   minSeconds: 3,
@@ -360,6 +405,7 @@ export const DEFAULT_SETTINGS: EvolveSettings = {
   familyHop: 0.15,
   linger: 0.4,
   tourLinger: 0,
+  newCreatures: 0.5,
   breathSeconds: 40,
   breathPeak: 0.5,
   bigPeak: 4,
@@ -582,6 +628,8 @@ export interface EvolveView {
   /** The favorite the drift is currently centred on. */
   readonly focusKey: number;
   readonly focusName: string;
+  /** What a thumb would be about now: a creature's name, or the transition. Empty when it is just this moment. */
+  readonly about: string;
   /** True while the current line is a deliberate hop between physics families. */
   readonly hopping: boolean;
   /** Nearest attractor to the live rule, and how far (in pool-spread units). */
@@ -657,6 +705,8 @@ export class Evolver {
     u: number;
     /** Path 27: the creature as saved, while `to` holds its stand-in. */
     saved: Project;
+    /** Where this leg set out from, as saved. */
+    origin: Attractor | null;
     /** Path 27: the rehearsal's answer, whenever it lands. */
     answer: Turn | null;
     /** Path 27: the answer in force. Null until the turn begins, then fixed. */
@@ -666,6 +716,12 @@ export class Evolver {
   private standIn: Project | null = null;
   /** Path 27: the way it was turned into, to be undone on departure. */
   private lastOrder = 0;
+  /** Path 27: who picks the creatures. */
+  guide: Guide | null = null;
+  /** Path 27: the guide's answer for the leg about to start. */
+  private planned: NextStop | null = null;
+  /** Newborns visited or on the way, by key. They are not in the pool unless he keeps them. */
+  private readonly newborns = new Map<number, Newborn>();
   /** Path 27: ask this about each creature ahead. Null keeps every stand-in. */
   rehearsal: Rehearsal | null = null;
   // A single fence can span consecutive favorites. Time it from engagement,
@@ -773,6 +829,25 @@ export class Evolver {
 
   get arrivals(): number {
     return this.arrivalCount;
+  }
+
+  /** The guide, while its opinion counts. */
+  private get guiding(): Guide | null {
+    return this.settings.motion === 'path27' ? this.guide : null;
+  }
+
+  /** The creature on screen as itself, or null on the road between two. */
+  get subject(): Subject | null {
+    const leg = this.leg;
+    if (!this.running || leg?.mode !== 'path27') return null;
+    const a = leg.u >= ALREADY_THERE ? { ...leg.to, project: leg.saved } : leg.u <= STILL_HERE ? leg.origin : null;
+    return a && { key: a.key, name: a.name, project: a.project, born: this.newborns.get(a.key) ?? null };
+  }
+
+  /** Bring a newborn into the pool, so it comes back and can have children. */
+  keep(subject: Subject): void {
+    if (this.byKey(subject.key) !== null) return;
+    this.pool.push({ key: subject.key, name: subject.name, project: subject.project, likes: 1 });
   }
 
   private arrived(): void {
@@ -940,10 +1015,10 @@ export class Evolver {
     }
   }
 
-  /** Likes, discounted by learned chill. */
+  /** Learned chill discounts a favorite, and the judge has its say. */
   private weight(a: Attractor): number {
     const chill = this.chill.get(a.key) ?? 0;
-    return Math.pow(0.5, chill / CHILL_HALF_SECONDS);
+    return Math.pow(0.5, chill / CHILL_HALF_SECONDS) * (this.guiding?.pull(a.project) ?? 1);
   }
 
   private pick(): Attractor | null {
@@ -1037,9 +1112,27 @@ export class Evolver {
     this.newLine(this.ruleSpread());
     this.leg = null;
     this.standIn = null;
+    this.planned = null;
     this.circleAge = null;
     if (this.settings.motion === 'breathe') this.placeCenter(name ?? origin.name);
     this.running = true;
+    return true;
+  }
+
+  /** Take the guide's choice, if it has one and that creature is still in the pool. */
+  private guided(): boolean {
+    const stop = this.planned = this.guiding?.take(this.standIn) ?? null;
+    const known = stop?.key === undefined ? null : this.byKey(stop.key);
+    if (stop?.born) {
+      const { name, newborn } = stop.born;
+      this.focus = { key: this.nextKey++, name, project: newborn.project, likes: 1 };
+      this.newborns.set(this.focus.key, newborn);
+    } else if (known !== null && known.likes > 0) this.focus = known;
+    else {
+      this.planned = null;
+      return false;
+    }
+    this.focusClock = 0;
     return true;
   }
 
@@ -1361,10 +1454,12 @@ export class Evolver {
       to,
       u: 0,
       saved,
+      origin,
       answer: null,
       turn: null,
     };
-    if (trip && this.rehearsal) {
+    if (this.planned?.turn) this.leg.answer = this.planned.turn;
+    else if (trip && this.rehearsal) {
       const leg = this.leg, answer = this.rehearsal(trip);
       if ('share' in answer) leg.answer = answer;
       else void answer.then((turn) => { leg.answer = turn; }, () => {});
@@ -1379,6 +1474,17 @@ export class Evolver {
     this.hopping = familyOf(here) !== familyOf(to.project);
     this.direction = 1;
     this.w = 0;
+    if (path) this.lookAhead(this.leg);
+  }
+
+  /** Have the guide work out the stop after this leg's while there is a whole leg to do it in. */
+  private lookAhead(leg: { to: Attractor; saved: Project }): void {
+    this.guiding?.prepare({
+      ahead: leg.saved, leaving: leg.to.key, from: leg.to.project,
+      seed: this.base!.configs[0]!.mutationSeed, starts: this.incomingSpeeds,
+      family: familyOf(leg.saved), hop: this.rng() < this.settings.familyHop, fresh: this.rng() < this.settings.newCreatures,
+      pool: this.pool.map(({ key, name, project, likes }) => ({ key, name, project, likes, family: familyOf(project) })),
+    });
   }
 
   /** The studio's automatic detours must not steer a second time. */
@@ -1405,6 +1511,8 @@ export class Evolver {
     if (u >= 1) {
       // ARRIVED: every gene on the planned target, then straight on.
       let arrived = leg.to;
+      const reached: Attractor = { ...leg.to, project: leg.saved };
+      this.guiding?.saw(leg.saved);
       if (leg.mode === 'path27' && leg.path) {
         this.standIn = leg.to.project;
         this.lastOrder = leg.turn?.order ?? 0;
@@ -1418,9 +1526,10 @@ export class Evolver {
       });
       this.discrete = discreteOf(arrived.project);
       this.cohortColor = this.discrete.colorByCohort ? 1 : 0;
-      this.nextFocus();
+      if (!this.guided()) this.nextFocus();
       this.startLeg(this.focus ?? arrived, arrived);
       leg = this.leg!;
+      leg.origin = reached;
       leg.u = Math.min(0.5, u - 1);
     } else {
       leg.u = u;
@@ -1555,6 +1664,7 @@ export class Evolver {
       this.base = this.current()!;
       this.leg = null;
       this.standIn = null;
+      this.planned = null;
       this.circleAge = null;
     }
     if (PLANNED.includes(s.motion) || s.motion === 'classic') return this.stepPath(dt);
@@ -1718,6 +1828,9 @@ export class Evolver {
       planner: this.leg?.path ? (this.leg.mode === 'path' ? 'path26' : this.leg.mode) : this.leg ? 'classic' : null,
       route: this.leg?.path?.code ?? null,
       share: this.leg?.mode === 'path27' ? this.leg.turn?.share ?? null : null,
+      newborn: this.leg !== null && this.newborns.has(this.leg.to.key),
+      ahead: this.planned !== null,
+      passedOver: this.planned?.passedOver ?? [],
       hop: this.hopping,
       fam: this.pair === null ? '' : `${familyOf(this.pair.a.project)}>${familyOf(this.pair.b.project)}`,
       a: this.pair?.a.name ?? '',
@@ -1744,6 +1857,7 @@ export class Evolver {
       })),
       focusKey: this.focus?.key ?? -1,
       focusName: this.focus?.name ?? '',
+      about: !this.running || this.leg?.mode !== 'path27' ? '' : this.subject?.name ?? 'this transition',
       hopping: this.hopping,
       ...this.nearest(),
       ranks: this.ranks,

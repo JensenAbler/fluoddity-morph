@@ -1,0 +1,76 @@
+# New creatures: a predictor, a judge and a planner
+
+On by default since Dec 22, 2026. Path 27 now visits creatures nobody has seen before, bred while you watch, among the ones in the pool. The **new creatures** slider in the Evolve panel sets how many (0.5 is every other stop, 0 plays only the pool). `?path=26` still opens Path 26, which knows nothing of this.
+
+Jensen asked for a system that "steers us towards things that feel novel compared to what we've seen recently" and follows his taste "through continual feedback". He agreed to three separate parts, because each learns from something different:
+
+| Part | Question | Learns from |
+|---|---|---|
+| **Predictor** (`predictor.js`) | What would this creature do in a long run? | simulation |
+| **Judge** (`judge.js`) | Would he like it, and is it a change right now? | his thumbs |
+| **Planner** (`path27.js`) | Can we get there from here without anything stopping? | rehearsal of the trip |
+
+They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
+
+## One stop, step by step
+
+1. **Conceive.** `genes.js` makes 1,000 children from creatures the judge fancies: a mutation, a cross of whole waves, a blend, or one creature's rule in another's physics.
+2. **Forecast.** The predictor drops the ones that would sit still, fall apart into dust or repeat a creature we have. About one in five is left.
+3. **Rank.** The judge scores the rest on taste and on how unlike the last forty arrivals they would look.
+4. **Rehearse.** The planner plays the trip to the best ones. One that cannot arrive as itself without stopping the particles is passed over.
+5. **Grow.** The first two through are simulated for 28 seconds (`grow.wasm`), and the judge picks on what they really did.
+
+When it is a pool creature's turn, the judge picks by likes, taste and novelty, and the planner plays that trip too. If it goes still, the judge's next pick gets its turn. That is new for the whole library, and is the planner's main gain here.
+
+If the worker is late or cannot run, Path 27 picks by likes as before. Nothing waits for it.
+
+## Votes
+
+A thumb while a creature is on screen as itself (the last quarter of a leg, or the first quarter of the next) is about the creature. A thumb in between is about the transition. The toast says which. Only the first kind reaches the judge.
+
+- 👍 on a newborn keeps it in the pool, so it returns and has children. On a pool creature it adds a like.
+- 👎 only teaches the judge.
+- 👍 on a transition still adds what is on screen to the pool.
+
+The judge learns on the spot and remembers on the device (`fluoddity-morph.judge.v1`). Marks in the log carry `about`, `creature` and its `portrait`. Every newborn is logged as a `newborn` event with its whole rule, parents, forecast and measurements, so any of them can be brought back.
+
+## How good is each part?
+
+Measured on things it had not seen. The numbers come from `tools/creatures/train.py`.
+
+- **Predictor.** Learned from 4,200 children bred at random and grown for 40 seconds each. On 609 children of parents it never saw, it explains 53% of how they differ: 84% of trail strength, 80% of speed, 75% of stillness, under 20% of bursts, burnout and phase changes. It tells mostly-still children from moving ones almost every time (AUC 0.96). That is enough to pick what is worth growing, and not enough to skip growing it.
+- **Judge.** On creatures from families it never saw, he had liked 70% of its top third, 37% of its bottom third and 58% of all (AUC 0.71, rank correlation 0.37). The nets behind the second and third nursery generations scored 0.26 and 0.19.
+- **Novelty.** The creatures he called derivative were 0.18 away from something he had already seen, the others 0.36 (AUC 0.76).
+- **Planner.** Playing the whole trip first turns down 30% of trips, and 21 of the 25 on which particles stopped.
+
+And together, on three journeys of 39 legs that nothing was tuned on. They were played by the studio's own evolver on a field 16 times the size of the rehearsal's:
+
+| | Path 27 before | With the judge and new creatures |
+|---|---|---|
+| Legs with a sudden stop (over 15% of particles) | 5 of 117 | 1 of 117 |
+| Legs that ever go mostly still near the arrival | 5 | 0 |
+| Particles at rest, on average | 4.3% | 2.0% |
+| Different creatures visited | 86 | 108 |
+
+64 of those legs led to a newborn. None of them had a sudden stop.
+
+Choosing a stop takes 9 seconds on a slow cloud CPU, 15 at most. The leg gives it 25.
+
+## Retraining
+
+```
+cc -O3 -march=native -ffast-math -fno-finite-math-only -fopenmp-simd -o grow tools/creatures/grow.c -lm
+node tools/creatures/makeCreatures.mjs ./grow 4200 set     # about 45 minutes on two cores
+python3 tools/creatures/train.py set --write
+npm run build:grow                                          # only after changing grow.c (needs clang and wasm-ld)
+```
+
+- `ratings.json` holds his 130 ratings from the review pages. Add new ones there.
+- `thumbs.txt` holds what was on screen at each studio thumb up to Dec 20 (`marks.mjs` makes it from the logs): day, vote, and 20 traits as letters, in tenths of a standard deviation (`A` is -3, `e` is the library average, `8` is 3). They set the limits for lively creatures. They are not in the judge's training, because nearly all the thumbs-down were for stillness.
+
+## Limits
+
+- **Taste is the weakest part.** It starts from 130 ratings. It needs thumbs.
+- The simulator leaves out gravity, hazard, walls, fences and the camera, and its field is small. A creature whose charm is one huge shape will be judged on less than it is.
+- A creature of many cohorts is judged on the average of four of its rules.
+- Newborns have one cohort.

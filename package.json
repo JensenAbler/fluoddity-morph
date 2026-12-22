@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tools/**/*.test.ts\" \"src/**/*.test.ts\"",
+    "build:grow": "clang --target=wasm32 -O3 -msimd128 -mbulk-memory -ffast-math -fno-finite-math-only -nostdlib -Wl,--no-entry -Wl,-z,stack-size=1048576 -o src/creatures/grow.wasm tools/creatures/grow.c",
     "qr:survival": "node tools/qrSurvival.mjs",
     "sync:configs": "node tools/syncConfigs.ts",
     "sync:configs:check": "node tools/syncConfigs.ts --check"

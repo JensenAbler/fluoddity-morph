@@ -30,3 +30,5 @@ export interface Trip {
 }
 export function audition(trip: Trip, turn?: Turn, limit?: Audition | null): Audition | null;
 export function rehearse(trip: Trip): Turn;
+/** The same trip, played before anyone commits to it. */
+export function foresee(trip: Trip, shares?: readonly number[]): { readonly good: boolean; readonly turn: Turn; readonly cost: number };

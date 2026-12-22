@@ -753,10 +753,10 @@ export class Panel {
     this.morphPanel = new MorphPanel({ send, mobile: this.mobile });
     if (opts.sound !== undefined) this.immersive.setSoundSwitch(opts.sound);
     this.immersive.setMarkHandler((mark, note, tappedAt) => {
-      send({ kind: 'logMark', mark, tappedAt, ...(note !== undefined ? { note } : {}) });
       // Thumbs up is also a like: in Breathe mode it makes this the new center.
-      if (mark === 'up') send({ kind: 'evolveLike' });
+      send({ kind: 'logMark', mark, tappedAt, like: mark === 'up', ...(note !== undefined ? { note } : {}) });
     });
+    this.immersive.setAbout(() => this.bus.status().evolve.about);
     this.dialogs = new Dialogs({
       send,
       onCopyShareLink: () => {

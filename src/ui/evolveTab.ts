@@ -66,6 +66,7 @@ const LEASH_SLIDERS: readonly SliderSpec[] = [
   { key: 'focusSeconds', label: 'focus', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds the drift stays centred on one favorite before turning toward another' },
   { key: 'familyHop', label: 'family hops', min: 0, max: 1, step: 0.05, title: 'Chance of choosing the next favorite from a different physics family' },
   { key: 'strideSeconds', label: 'stride', min: 5, max: 180, step: 5, unit: 's', title: 'Seconds for the drift to travel from one favorite to the other. Longer = more committed, slower journeys' },
+  { key: 'newCreatures', label: 'new creatures', min: 0, max: 1, step: 0.05, title: 'How many of the creatures Path 27 visits are ones nobody has seen before, bred while you watch. 0 plays only the attractors' },
   { key: 'linger', label: 'linger', min: 0, max: 1, step: 0.05, title: 'Extra time near favorites. Zero uses the original timing of the selected path' },
 ];
 
@@ -160,12 +161,11 @@ export class EvolveTab {
     marksLabel.textContent = 'Mark this moment:';
     marksLabel.style.cssText = MUTED;
     const up = this.button('👍', ICON + 'font-size:1.1em;', () => {
-      send({ kind: 'logMark', mark: 'up' });
-      send({ kind: 'evolveLike' });
+      send({ kind: 'logMark', mark: 'up', like: true });
     });
-    up.title = 'This is good: log it and like it (in Breathe mode, it becomes the new center)';
+    up.title = 'This is good. Around an arrival it is about the creature: keep it, and show me more like it. In between it is about the transition';
     const down = this.button('👎', ICON + 'font-size:1.1em;', () => send({ kind: 'logMark', mark: 'down' }));
-    down.title = 'Log: this is bad (N)';
+    down.title = 'This is bad (N). Around an arrival it is about the creature, in between about the transition';
     const note = this.button('📝', ICON + 'font-size:1.1em;', () => {
       const tappedAt = performance.now();
       const text = window.prompt('What are you seeing?');

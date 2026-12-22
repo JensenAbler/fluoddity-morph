@@ -19,7 +19,6 @@ const preset = (name: string) => makeProject(fromDocument(JSON.parse(
 const seed = preset('Jensen/Etheric').configs[0]!.mutationSeed;
 const play = (p: Project, q: Project, motion: 'path' | 'path25' = 'path') => {
   const ev = new Evolver(() => .42);
-  assert.equal(ev.settings.motion, 'path');
   ev.settings.motion = motion;
   ev.settings.strideSeconds = 20;
   ev.setPool([{ name: 'target', project: q, likes: 1 }]);

@@ -57,6 +57,11 @@ body.${CLASS} [data-immersive-exit] { display: flex; }
 }
 body.${CLASS} [data-immersive-marks] { display: flex; }
 [data-immersive-marks].fm-idle { opacity: 0; }
+[data-immersive-about] {
+  position: absolute; right: 2px; bottom: 48px; max-width: 72vw; pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #e8e8ea; font: 13px system-ui, sans-serif; text-shadow: 0 0 4px #000, 0 0 2px #000;
+}
 `;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -125,6 +130,19 @@ export class Immersive {
   private exitButton: HTMLButtonElement | null = null;
   private marks: HTMLElement | null = null;
   private onMark: ((mark: 'up' | 'down' | 'note', note?: string, tappedAt?: number) => void) | null = null;
+
+  private about: (() => string) | null = null;
+  private aboutLabel: HTMLElement | null = null;
+  private aboutTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Say above the thumbs what they are about right now: a creature by name, or the transition. */
+  setAbout(about: () => string): void {
+    this.about = about;
+  }
+
+  private showAbout(said = ''): void {
+    if (this.aboutLabel !== null) this.aboutLabel.textContent = said + (this.about?.() ?? '');
+  }
 
   /**
    * Show 👍 / 👎 / 📝 beside the exit button while immersed, so a verdict can
@@ -267,6 +285,7 @@ export class Immersive {
     this.disarmGesture();
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    this.quiet();
     if (this.wentFullscreen && document.fullscreenElement !== null) {
       void document.exitFullscreen().catch(() => {});
     }
@@ -279,6 +298,13 @@ export class Immersive {
     this.exitButton = null;
     this.marks?.remove();
     this.marks = null;
+    this.aboutLabel = null;
+    this.quiet();
+  }
+
+  private quiet(): void {
+    if (this.aboutTimer !== null) clearInterval(this.aboutTimer);
+    this.aboutTimer = null;
   }
 
   private wake(): void {
@@ -288,9 +314,13 @@ export class Immersive {
     b.classList.remove('fm-idle');
     m?.classList.remove('fm-idle');
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    this.quiet();
+    this.showAbout();
+    this.aboutTimer = setInterval(() => { this.showAbout(); }, 400);
     this.idleTimer = setTimeout(() => {
       b.classList.add('fm-idle');
       m?.classList.add('fm-idle');
+      this.quiet();
     }, IDLE_MS);
   }
 
@@ -347,13 +377,20 @@ export class Immersive {
             const tappedAt = performance.now();
             const note = window.prompt('What are you seeing?');
             if (note !== null && note.trim() !== '') this.onMark?.('note', note, tappedAt);
+            this.wake();
           } else {
             this.onMark?.(mark);
+            this.wake();
+            // Let the answer stand for as long as the buttons do.
+            this.quiet();
+            this.showAbout(`${glyph} `);
           }
-          this.wake();
         });
         marks.append(mb);
       }
+      this.aboutLabel = document.createElement('span');
+      this.aboutLabel.dataset['immersiveAbout'] = '';
+      marks.append(this.aboutLabel);
       document.body.append(marks);
       this.marks = marks;
     }

@@ -5,7 +5,7 @@ import { fromDocument } from '../config/persistence.ts';
 import { makeProject, type Project } from '../project/project.ts';
 import { Evolver, type Rehearsal } from './evolve.ts';
 import { planPath26 } from './path26.js';
-import { NONE, SPAN, audition, planPath27, rehearse, ride27, toward, type Trip, type Turn } from './path27.js';
+import { NONE, SPAN, audition, foresee, planPath27, rehearse, ride27, toward, type Trip, type Turn } from './path27.js';
 
 const physics = './motionWindow.js';
 const { response } = await import(physics);
@@ -31,8 +31,8 @@ const BRAKES = 'Jensen/Billows', GLIDES = 'Favorites/Hidden Sea';
 
 const all = (order = 0): Turn => ({ share: 1, order });
 
-test('Path 26 stays the default', () => {
-  assert.equal(new Evolver().settings.motion, 'path');
+test('Path 27 is the default', () => {
+  assert.equal(new Evolver().settings.motion, 'path27');
 });
 
 test('with nothing given back, Path 27 is Path 26', () => {
@@ -106,4 +106,16 @@ test('rehearsal gives back a lively creature and holds back one that stalls', ()
   assert.ok(turn.share < 1);
   assert.ok(audition(stalled, turn)!.all <= Math.max(.25, audition(stalled)!.all));
   assert.equal(toward(stalled.to, stalled.saved, NONE.share), stalled.to);
+});
+
+test('looking ahead agrees with the rehearsal and turns down a trip into a standstill', () => {
+  const start = preset(GLIDES);
+  const trip = (to: Project, saved = to): Trip => ({ from: start, shown: start, to, saved, seed, departure: 0 });
+  const saved = preset('Archive/Crystal3'), fine = trip(ride27(saved, seed), saved);
+  const ahead = foresee(fine);
+  assert.ok(ahead.good);
+  assert.deepEqual(ahead.turn, rehearse(fine));
+  assert.ok([0, 1].includes(foresee(fine, [1]).turn.share));
+  // The stalling save itself, without a stand-in to carry the ride.
+  assert.equal(foresee(trip(preset('Jensen/Mossy-Flames'))).good, false);
 });
