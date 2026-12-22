@@ -32,7 +32,7 @@ export const BLOOM_DOWNSAMPLE_UNIFORM_SIZE = 16;
 export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
 
 /**
- * `FrameAssemblyUniforms` -- 128 bytes.
+ * `FrameAssemblyUniforms` -- 144 bytes.
  *
  *   canvas_res : vec4f  (16)  offset 0    xy canvas, zw window
  *   camera     : vec4f  (16)  offset 16   xy pan, z zoom or sphere pose (see writeView)
@@ -44,6 +44,7 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  *   crop       : vec4f  (16)  offset 80   xy half-extent  z enable  w dim
  *   capture    : vec4f  (16)  offset 96   xy uv scale  zw uv offset
  *   line       : vec4f  (16)  offset 112  xy anchor  zw cursor (canvas uv)
+ *   sphere     : vec4f  (16)  offset 128  x midtone lift, yzw reserved
  *
  * The lane at 80 was reserved for Step 9's field state and Step 10's reticle
  * state; both landed in `tone` and `reticle` instead, and the recording crop box
@@ -53,7 +54,7 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  * invariant 7 asks for. Keeping this comment and the WGSL struct in step is the
  * whole cost, and `shaders.test.ts` checks both.
  */
-export const FRAME_ASSEMBLY_UNIFORM_SIZE = 128;
+export const FRAME_ASSEMBLY_UNIFORM_SIZE = 144;
 
 /**
  * Pack one bloom downsample level.
@@ -235,7 +236,14 @@ export function packFrameAssemblyUniforms(
   writeView(f32, view);
   // Dots have their own 3D silhouette. Skip the fixed native globe rim in
   // both the display and the recorded frame.
-  if (view.sphere?.spherical && !view.trailMap) f32[7] = 0;
+  if (view.sphere?.spherical) {
+    if (!view.trailMap) f32[7] = 0;
+
+    // Small additive dots lose the most light to projection and depth shading.
+    // Solid dots and the trail texture already cover more pixels. Use fixed
+    // gains so a bright cluster entering the frame can't dim its neighbours.
+    f32[32] = view.trailMap ? 0.3 : view.sphere.depth.mix.solid ? 0.45 : 0.85;
+  }
 
   // tone: x bloom_intensity, y brightness, z tonemap_softness, w field_opacity
   const bloomOn = prefs.bloomEnabled && prefs.bloomIntensity > 0.0 && bloomAvailable;

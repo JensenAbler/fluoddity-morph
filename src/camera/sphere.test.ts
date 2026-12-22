@@ -56,6 +56,33 @@ test('native trail map, display and capture use one projection block', () => {
   assert.deepEqual(pose(packCamBrushUniforms(v,0)),flat);
 });
 
+test('sphere lift follows the rendering mode on screen and in cropped captures', () => {
+  const sphere = new SphereOrbit();
+  const view: CameraView = {
+    canvasSize: [512, 512], windowSize: [390, 844], pan: [0, 0], zoom: 1, sphere,
+  };
+  const prefs = { ...DEFAULT_PREFERENCES, brightness: 0.75 };
+  const check = (lift: number, trailMap = false) => {
+    for (const capture of [null, { scale: [0.8, 0.6], offset: [0.1, 0.2] } as const]) {
+      const data = new Float32Array(packFrameAssemblyUniforms(
+        { ...view, trailMap }, prefs, capture === null, { ...NO_OVERLAYS, capture },
+      ));
+      assert.equal(data[9], 0.75);
+      assert.equal(data[32], Math.fround(lift));
+    }
+  };
+  check(0);
+  sphere.toggle('sphere');
+  check(0.85);
+  sphere.depth.mix.solid = true;
+  check(0.45);
+  check(0.3, true);
+  sphere.toggle('torus');
+  check(0);
+  check(0, true);
+  assert.equal(prefs.brightness, 0.75);
+});
+
 test('editing depth and viewing trails never leave native physics', () => {
   const state = new CameraState({ mode: 'trail' });
   state.sphere.toggle('torus');

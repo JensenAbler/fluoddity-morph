@@ -42,6 +42,7 @@ struct FrameAssemblyUniforms {
     // `flags.z`, NOT by being non-zero: a zero-length segment is a legitimate
     // preview on the frame the line arms.
     line       : vec4f,
+    sphere     : vec4f,   // x: midtone lift   yzw: reserved
 }
 
 @group(0) @binding(0) var<uniform> u : FrameAssemblyUniforms;
@@ -487,6 +488,16 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
         let p = (uv * 2.0 - 1.0) * window_size / diameter;
         color += torus_shell(p, u.camera, 2.0 / diameter) * min(1.0, u.tone.y);
     }
+
+    // Lift the sphere after its trail-map rim, before the crop guide.
+    // Scale RGB together to keep the palette intact. Ease out at the brightest
+    // channel so dark filaments gain light without clipping the cores.
+    if (u.sphere.x > 0.0) {
+        let peak = max(color.r, max(color.g, color.b));
+        let headroom = max(0.0, 1.0 - peak);
+        color *= 1.0 + u.sphere.x * headroom * headroom;
+    }
+
     if (u.crop.z > 0.0) {
         let from_center = abs(in.uv - vec2f(0.5));
         let half_extent = u.crop.xy;
