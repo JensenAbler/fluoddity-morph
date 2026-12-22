@@ -168,6 +168,16 @@ test('the strength lanes are floats, not the int lanes beside them', () => {
   assert.equal(new Float32Array(buffer)[base + 2], 1.0);
 });
 
+test('only a core birth uploads a point, reach and local drive', () => {
+  const pack = (on: boolean) => new Float32Array(packEntityUpdateUniforms(
+    WORLD, [512, 1024], [1, 1], 1, null, false, STRENGTHS, undefined,
+    on ? { center: [.25, -.5, .75], radius: .625, quiet: .125, halfWidth: 1, wrap: true, spherical: true } : null,
+  ));
+  assert.equal(pack(true).byteLength, ENTITY_UPDATE_UNIFORM_SIZE);
+  assert.deepEqual([...pack(true).slice(22)], [.125, 0, .25, -.5, .75, .625]);
+  assert.deepEqual([...pack(false).slice(22)], [0, 0, 0, 0, 0, 0]);
+});
+
 test('reserved lanes are left zero', () => {
   // An ArrayBuffer is zero-initialised by spec, which is what lets the packers
   // skip the reserved lanes entirely -- the same reasoning as pack.ts's misc3.

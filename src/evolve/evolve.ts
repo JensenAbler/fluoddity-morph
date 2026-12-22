@@ -40,6 +40,7 @@
 
 import { Core, Pace, type CoreView } from './core.ts';
 import { coreBorn } from '../creatures/coreBorn.js';
+import { gathering } from './gathering.ts';
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
 import { BC, IC } from '../particleSystem/config.ts';
 import { type Project, makeProject } from '../project/project.ts';
@@ -1462,7 +1463,7 @@ export class Evolver {
     const born = mode === 'path27' && this.settings.cores > 0 ? coreBorn(saved) : null;
     if (born && origin && (born.only || this.planned?.core)) {
       // No crossing at all. The next leg still sets out from the stand-in.
-      core = new Core(born.ticks, CORE_STAY * this.settings.strideSeconds);
+      core = new Core(born.ticks, CORE_STAY * this.settings.strideSeconds, gathering[born.name], this.arrivals);
       to = { ...to, project: ride27(saved, this.base!.configs[0]!.mutationSeed, this.incomingSpeeds) };
       path = { code: '27-core', via: null, arrives: true, at: () => saved, mutation: () => saved.configs[0]!.mutationScale };
       this.sinceCore = 0;
@@ -1702,7 +1703,7 @@ export class Evolver {
   private stepCore(leg: NonNullable<Evolver['leg']>, core: Core, dt: number): void {
     if (dt > 0) {
       if (core.phase === 'emerge' && this.pace.fast > this.coreView.steps) this.pace.next(dt);
-      if (core.step(dt, this.ran, this.coreView)) {
+      if (core.step(dt, this.ran, this.coreView, this.pace.fast)) {
         this.legacyTwists = false;
         this.hashHold = null;
       }
@@ -1887,7 +1888,7 @@ export class Evolver {
     if (core?.phase === 'fall') {
       config['radialGravity'] = true;
       config['gravityStrafe'] = core.pull;
-      config['globalForceMult'] = Number(config['globalForceMult']) * core.quiet;
+      // The shader eases down only the particles within reach of the moving source.
     }
     // THE SECOND VOICE (Orbit): the breath still fading out. Always written,
     // so a base that carried one never leaks it into what is shown now.

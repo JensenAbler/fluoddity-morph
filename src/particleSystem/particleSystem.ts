@@ -190,6 +190,7 @@ export class ParticleSystem {
    */
   coast = 0;
   pathCircle = 0;
+  birth: import('./birthField.ts').BirthField | null = null;
   spherical = false;
 
   /**
@@ -2019,6 +2020,7 @@ export class ParticleSystem {
             this.strafeFieldBound,
             this.fieldStrengths,
             this.cameraStrengths,
+            this.birth,
           ),
         ),
         i * this.entityUpdateStride,

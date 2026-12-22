@@ -1,3 +1,5 @@
+import { BirthPath, type BirthField, type BirthView } from '../particleSystem/birthField.ts';
+
 /**
  * The core: how a creature that only lives when it starts from a dense clump
  * gets on screen unchanged.
@@ -8,12 +10,12 @@
  * emerge from the core, so we have time to actually appreciate the critters
  * that emerge."
  *
- *   fall     The creature on screen is pulled into the middle of the world by
- *            Radial Gravity (Strafe), while its own push fades away.
+ *   fall     The creature on screen is gathered around a moving source by
+ *            Radial Gravity (Strafe), while nearby particles ease off their own push.
  *   emerge   Critical mass. The pull is gone in one tick, and the particles are
- *            the new creature, exactly as saved. In a dot nobody sees the swap.
+ *            the new creature, exactly as saved. The remaining particles are free to join in.
  *            Still in fast forward, for as long as this creature takes to form.
- *   stay     Normal speed, for most of a leg.
+ *   stay     Coast to normal speed, then stay for most of a leg.
  *
  * Time here is counted twice: `clock` in seconds, which is what he sees, and
  * `ticks` of physics, which is what the creature lives by.
@@ -23,25 +25,26 @@
 export const FAST = 8;
 /** Slow phones get fewer. Under this the emergence would outlast a leg. */
 const LEAST = 3;
-/** Seconds the fall is aimed to take, and the most it may. */
-const FALL = 2.5, FALL_MOST = 5;
-/** Seconds for the pull to build up, and for time to slow back down. */
-const EASE_IN = 0.8, EASE_OUT = 1;
-/** World units from the middle to the farthest corner of a 1:2 world, with room for a creature that swims against it. */
-const REACH = 2.5;
-/** Critical mass: this share of the particles inside `RADIUS` (telemetry/gathered.ts). */
-const CRITICAL = 0.97;
+/** Seconds to ease in the pull and playback, then ease playback back out. */
+const EASE_IN = 4, EASE_OUT = 4;
+const FALL = 5.5, FALL_MOST = 10;
+/** Conservative limit for a creature without reliable release trials. */
+const FULL = 0.97;
 /** How much of the old creature's own push is left at the bottom of the fall. */
 const QUIET = 0.02;
 
-const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (6 * x - 15)));
 
 /** What the studio knows that the core needs: its own steps a frame, the world's scale, and how many particles are in. */
 export interface CoreView {
   steps: number;
   sqrtWorldSize: number;
-  /** Null: not measured. The fall then goes by the clock. */
+  /** Null means no measurement. Estimate how far the particles have travelled. */
   gathered: number | null;
+  /** A wider ring, used only to approach the threshold gently. */
+  nearby?: number | null;
+  /** Concentration before the pull changed the field. */
+  concentration?: number | null;
 }
 
 /** `gravityStrafe` is a logarithmic slider (`gravity_expand` in entityUpdate.wgsl). This is the setting for a pull in world units a tick. */
@@ -57,29 +60,72 @@ export class Core {
   /** Seconds and ticks since this phase began. */
   clock = 0;
   ticks = 0;
-  private perTick = 0;
+  private path?: BirthPath;
+  private readonly bearing: number;
+  private age = 0;
+  private boost = 0;
+  private fraction = 0;
+  private peak = 0;
+  private setting = 0;
+  private travel = 0;
   private readonly forming: number;
   private readonly staying: number;
-  /** `forming`: ticks this creature takes to emerge. `staying`: seconds to look at it. */
-  constructor(forming: number, staying: number) {
+  private readonly targets: readonly [number, number];
+  private chosen: number | null = null;
+  get critical(): number { return this.chosen ?? this.targets[1]; }
+
+  /** Forming is in ticks, staying in seconds and critical is the measured share in the core. */
+  constructor(forming: number, staying: number, critical: number | readonly [number, number] = FULL, arrival = 0) {
+    this.bearing = arrival * Math.PI * (3 - Math.sqrt(5));
     this.forming = Math.max(1, forming);
-    this.staying = Math.max(1, staying);
+    this.staying = EASE_OUT + Math.max(1, staying);
+    this.targets = typeof critical === 'number' ? [critical, critical] : critical;
   }
 
-  /** One frame of `dt` seconds, in which the physics ran `ran` ticks. True on the frame that reaches critical mass. */
-  step(dt: number, ran: number, view: CoreView): boolean {
+  /** One frame. Only the first frame with the new creature returns true. */
+  step(dt: number, ran: number, view: CoreView, fast = FAST): boolean {
+    this.age += dt;
     this.clock += dt;
     this.ticks += ran;
-    if (this.phase === 'fall') {
-      this.perTick = pullSetting((REACH / FALL) * (dt / Math.max(1, ran)), view.sqrtWorldSize);
-      const packed = view.gathered === null ? this.clock > FALL * 1.4 : view.gathered >= CRITICAL && this.clock > EASE_IN;
-      if (!packed && this.clock < FALL_MOST) return false;
-      this.enter('emerge');
-      return true;
-    }
-    if (this.phase === 'emerge' && this.ticks >= this.forming) this.enter('stay');
+    const falling = this.phase === 'fall';
+    if (falling) {
+      // Choose once from the initial distribution. Never lower the target
+      // just because our own pull has made the field look compact.
+      if (this.chosen === null && view.concentration != null)
+        this.chosen = this.targets[view.concentration < .25 ? 1 : 0];
+      // If the GPU can't report, approximate the travel to enclose this
+      // share of a scattered 1:2 world, with a little room for counterflow.
+      const p = this.critical;
+      const packed = view.gathered === null
+        ? this.travel >= 0.15 + Math.sqrt(4 * p / Math.PI) + 0.45 * p * p
+        : view.gathered >= p;
+      if (packed || this.clock >= FALL_MOST) this.enter('emerge');
+    } else if (this.phase === 'emerge' && this.ticks >= this.forming) this.enter('stay');
     else if (this.phase === 'stay' && this.clock >= this.staying) this.enter('done');
-    return false;
+
+    // The run-up spans the handoff. Even an already gathered field starts
+    // at the user's speed. Keep fractional ticks so the last 2 -> 1 step
+    // is spread over many frames. Reading steps twice must spend them once.
+    if (this.phase === 'fall' || this.phase === 'emerge') this.peak = smooth(this.age / EASE_IN);
+    const envelope = this.phase === 'done' ? 0 :
+      this.phase === 'stay' ? this.peak * (1 - smooth(this.clock / EASE_OUT)) : this.peak;
+    const extra = Math.max(0, fast - view.steps) * envelope;
+    this.boost = extra > 0 ? Math.round(extra + this.fraction) : 0;
+    this.fraction = extra > 0 ? extra + this.fraction - this.boost : 0;
+
+    this.setting = 0;
+    if (this.phase === 'fall') {
+      // Ease the physical displacement, then invert the shader's logarithmic
+      // slider. Slow near the measured threshold to limit readback overshoot.
+      const left = this.critical - (view.nearby ?? view.gathered ?? 0);
+      const brake = view.gathered === null ? 1 : 0.45 + 0.55 * smooth(left / Math.min(0.16, this.critical));
+      const speed = (0.25 + 0.25 * Math.sqrt(this.critical)) * this.peak * brake;
+      const steps = this.steps(view.steps, fast);
+      const travel = Math.min(speed * dt, 0.005 * steps / view.sqrtWorldSize);
+      this.travel += travel;
+      this.setting = pullSetting(travel / steps, view.sqrtWorldSize);
+    }
+    return falling && this.phase === 'emerge';
   }
 
   private enter(phase: CorePhase): void {
@@ -88,22 +134,30 @@ export class Core {
     this.ticks = 0;
   }
 
-  /** Gravity (Strafe) right now. The slider is a logarithm, so a straight ramp of it builds up like a real pull. */
+  /** The reach starts local and widens only while the measured seed is insufficient.
+   * Advance along the curve mostly by travel, so even a gentle pull can keep up. */
+  field(view: BirthView, size: readonly [number, number], wrap: boolean): BirthField | null {
+    if (this.phase !== 'fall') return null;
+    if (this.path?.spherical !== view.sphere.spherical) this.path = new BirthPath(view);
+    const halfWidth = Math.sqrt(size[0] / size[1]);
+    const angle = this.bearing + .18 * this.clock + 1.48 * this.travel;
+    const demand = Math.sqrt(this.critical);
+    const radius = .28 + (.16 + 1.48 * demand) * this.peak + 1.05 * demand * smooth((this.clock - EASE_IN) / 3.5);
+    return { center: this.path.point(angle, halfWidth), radius, quiet: this.quiet,
+      spherical: this.path.spherical, halfWidth, wrap };
+  }
+
   get pull(): number {
-    return this.phase === 'fall' ? this.perTick * Math.min(1, 0.4 + (0.6 * this.clock) / EASE_IN) : 0;
+    return this.setting;
   }
 
-  /** What is left of the old creature's own push. */
+  /** The old creature gives up its push on the same curve as the pull. */
   get quiet(): number {
-    return this.phase === 'fall' ? 1 + (QUIET - 1) * smooth(this.clock / EASE_IN) : 1;
+    return this.phase === 'fall' ? 1 + (QUIET - 1) * this.peak : 1;
   }
 
-  /** Steps a frame, given the studio's own rate and the fastest this device keeps up with. */
   steps(own: number, fast: number): number {
-    if (own >= fast) return own;
-    if (this.phase === 'fall') return Math.round(own + (fast - own) * smooth(this.clock / EASE_IN));
-    if (this.phase === 'emerge') return fast;
-    return Math.round(own + (fast - own) * (1 - smooth(this.clock / EASE_OUT)));
+    return own + Math.min(this.boost, Math.max(0, fast - own));
   }
 
   /**

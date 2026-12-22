@@ -130,11 +130,13 @@ struct EntityUpdateUniforms {
     // deliberately not in `WorldData`: a downloaded config must not carry someone
     // else's decision to mute the walls they painted and you did not.
     flags      : vec4f,
-    // x: camera walls strength   y: camera trails strength   zw: reserved
+    // xy: camera strengths   z: remaining drive in the core   w: reserved
     //
     // Both zero while no camera runs, and `get_camera` then skips the sample.
     // A NEW vec4 rather than more spare lanes: `flags` had none left.
     camera     : vec4f,
+    // xyz: world point or unit normal   w: local radius (0 outside a birth)
+    birth      : vec4f,
 }
 @group(0) @binding(2) var<uniform> u : EntityUpdateUniforms;
 
@@ -1037,6 +1039,24 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     force *= 1.0 / sqrt_world_size * cfg_global_force_mult(config) / 400.0;
     strafe *= 1.0 / sqrt_world_size * cfg_global_force_mult(config) / 20.0;
 
+    // Birth gravity only changes strafe and the local creature's own push.
+    // Use the same distance as the probe, including across both kinds of seam.
+    var strafe_dir = gravity_dir;
+    if (u.birth.w > 0.0) {
+        var toward = u.birth.xy - pos;
+        if (spherical) {
+            toward = sphere_toward(normal, u.birth.xyz);
+        } else if (bc == BC_WRAP) {
+            toward = world_wrap(toward, canvas_resolution);
+        }
+        let dist = length(toward);
+        let weight = 1.0 - smoothstep(0.45 * u.birth.w, u.birth.w, dist);
+        strafe_dir = -toward * (weight / max(1e-7, dist));
+        let drive = mix(1.0, u.camera.z, weight);
+        force *= drive;
+        strafe *= drive;
+    }
+
     // Accelerate: Apply drag and add force to e.vel.
     let vel_before = vel;
     vel = vel * cfg_drag(config) + force;
@@ -1081,7 +1101,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         // Integrate once on S², carrying the heading along the arc. Neither
         // atlas cuts nor chart corners are physical walls or reset points.
         let delta = vel + strafe * cfg_strafe_power(config)
-                  - (0.01 / sqrt_world_size) * gravity_expand(cfg_gravity_strafe(config)) * gravity_dir;
+                  - (0.01 / sqrt_world_size) * gravity_expand(cfg_gravity_strafe(config)) * strafe_dir;
         var point = sphere_step(normal, delta);
         vel = sphere_carry(normal, point, delta, vel);
         if (strafe_field_active() || camera_walls_strength() != 0.0) {
@@ -1118,7 +1138,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Move: add vel and strafe to pos.
     pos += vel;
     pos += strafe * cfg_strafe_power(config);
-    pos += 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_strafe(config)) * gravity_dir;
+    pos += 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_strafe(config)) * strafe_dir;
 
     // The painted WALLS layer, in the strafe channel: a displacement, not a
     // force, so no rule can resist it and drag never damps it. Applied before

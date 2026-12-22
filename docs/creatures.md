@@ -12,22 +12,40 @@ Jensen asked for a system that "steers us towards things that feel novel compare
 
 They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
 
-## The core: creatures that only live in a clump
+## Birth gravity
 
-Added Dec 22, 2026. Jensen: "introduce a gravity field that forces particles together, and as soon as the critical mass is reached it disappears. This should all be in fast forward and time resumes as normal once the creatures emerge from the core."
+Some creatures move freely from a dense start but barely move when scattered. Path 27 brings these in through a moving patch of radial gravity. The **cores** slider controls the share of stops (default 0.25). At zero the planner treats them as ordinary creatures. The rules and saved physics stay intact.
 
-Some creatures lie still when their particles are scattered and live when they start in a dense dot, which is how the studio starts a save that is loaded from the menu. In the middle of a morph the particles are always scattered. So Flies, Snake, Rhombus and the swimmers either arrived as a stand-in or did not arrive at all. `src/evolve/core.ts` gives them a way in:
+1. The source follows a bowed orbit. Each arrival starts at a new angle. The path starts in view and stays fixed to the world when the camera turns. On the sphere the pull follows great circles. The flat field uses the shortest displacement across a wrapping edge.
+2. The pull and playback ease up over four seconds. The pull acts at full strength inside 45% of its current reach, then fades to zero by the outer edge. Only nearby particles ease off their own drive. The reach widens while the creature still needs a seed.
+3. The first sample tells us whether particles are grouped or scattered. Choose a target from [the measured table](../src/evolve/gathering.ts) using the rule and physics identity in `coreBorn.js`. Keep that choice for the entire birth.
+4. Count up to 1,024 particles around the moving point. A radius of 0.09 gives advance warning to slow down. Only particles within 0.03 count toward release. The first sufficient reading removes the pull and switches to the saved creature. Sampling starts every 40 ms and runs as often as readback allows on the final approach. The sample retains its original center, geometry and size. Without GPU readings we estimate radial travel. A ten-second limit prevents a stuck birth.
+5. The new creature has 280 to 2,800 ticks to emerge. Fast-forward reaches up to eight ticks a frame, subject to device speed, and preserves faster user settings. The speed curve continues through an early release, then eases back to the selected rate over four seconds. Fractional ticks carry between frames. The full normal-speed stay follows (80% of a stride).
 
-1. **Fall**, about 2 seconds. Radial Gravity (Strafe) pulls everything to the middle while the old creature's own push fades out. Left alone, some of them come alive in the core and swim back out.
-2. **Critical mass.** 97% of the particles are within 0.03 world units of the middle, measured on a thousand of them (`src/telemetry/gathered.ts`). The pull is gone and the rule, physics, trails and color are the saved creature's, untouched. If a device cannot measure it the fall goes by the clock.
-3. **Emerge.** Still in fast forward, for as long as this creature takes: 280 to 2,800 ticks.
-4. **Stay.** Normal speed for 0.8 of a stride (20 seconds). Then an ordinary Path 27 leg leaves from it.
+### How little gathering is enough?
 
-Fast forward is 8 physics steps a frame, or fewer on a device that drops below 28 frames a second. A studio already running faster keeps its own rate, and the pull is weakened so that the fall takes as long.
+The December 22 study used the 28 identities found by `tools/creatures/makeCore.mjs`. Run `node tools/creatures/measureGathering.mjs > results.json` with a C compiler to repeat the initial screen. Add `--quick` to try Blanket alone.
 
-Checked on four simulated journeys, 22 falls in 71 legs: every fall took 1.8 to 2.8 seconds, and no leg out of the core had more than 12% of its particles stop at once. The creatures kept moving for the whole stay, except Blocks2, which only shares a rule with Blocks and was then taken off the list. In Chrome, on the real shaders, 10% of Flies' particles are at rest at normal speed, flat and in simulation alike. From a scattered start it is all of them.
+- The first 1,008 trials used 12 release levels from scattered to 97%, three seeds and 10,544 particles. Radially displace a matched initial field, switch gravity off and let the saved rule run for 2,800 ticks. Compare four late windows with a 97% release from the same seed. A particle counts as still if its net travel is under one pixel in 14 ticks.
+- Look for at most 32% still, within ten percentage points of the control, at least 80% of its mean log travel, and a difference of at most log(2) in log-transformed excess density at four pixels. Require a second passing level immediately above the candidate. Refine the lower edge and check a fresh seed at 42,192 particles. The individual thresholds can vary with floating-point behavior. Blanket passed at 2.5% on one CPU and 5% on another, so the table uses 5%.
+- Rank correlations with the initial thresholds across 28 rules were −0.05 for predicted scattered stillness, +0.12 for empty-space drive and −0.27 for the response to eight faint trails. The last measure uses RMS change in the four outputs from the empty-input response. These exploratory associations are too weak to choose a reliable cutoff for a new rule. Use a measured entry or fall back to 97%.
 
-`src/creatures/coreBorn.js` lists 28 creatures, with the time each takes and what it does afterward. `tools/creatures/makeCore.mjs` finds them. The predictor only knows scattered starts, so the judge sees these as they were measured out of a clump. The **cores** slider sets the share of stops (0.25). It is never two in a row. At 0 they are treated like any other creature again.
+### Moving source checks
+
+[Paired simulations](../tools/creatures/gatheringResults.csv) compare each chosen target with a 97% target on the **same moving path algorithm**. Both use the slower ramp. The moving trials kept incoming velocity and trails after 1,000 ticks of Chopper and VVV from a clump, or Cars and swimmers2 from scatter. The 10,544-particle CPU approximation used 60 frames per second, a starting rate of one tick, a maximum of eight and a 1,024-particle probe. It sampled every third frame, then every frame near release. Each row records fall seconds, sampled and actual share inside, then late stillness, log travel and log clumping. The last six columns repeat those measures for the control.
+
+The first sample measures concentration by the length of the mean unit vector on the sphere, or the root mean square of the two circular resultant lengths in flat coordinates. Below 0.25 counts as scattered. This keeps a clump crossing a seam together. Cars started below 0.07 and Chopper above 0.45. The sphere uses the same thresholds as a first approximation.
+
+VVV and swimmers2 were held back for the first comparison. They revealed weak releases including Rainbow-glider-vortex from VVV (71% still at an 80% cutoff, 8% at 84.2%). We used those results to revise the table. These final figures describe the four calibration starts. They cannot establish reliability on unseen starts.
+
+| Across 112 pairs | Adaptive | Fixed 97% |
+|---|---:|---:|
+| Mean fall duration | 5.25 s | 6.34 s |
+| Mean share at rest afterward | 15.8% | 14.1% |
+| Trials above 32% still | 11 | 11 |
+| Falls reaching the time limit | 1 | 8 |
+
+The actual gathered share averaged 65.9%. Sampling and tightly traveling groups can overshoot. Four creatures kept the original 97% target (Circ, Tubeworm, Whisker Pearls and Wiggles). Spindle was often quiet on the small field even at 97%. The thresholds are working estimates. The study measures motion and density, and cannot tell whether the result looks right to a viewer.
 
 ## Risk: tame and wild newborns
 

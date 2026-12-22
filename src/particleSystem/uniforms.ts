@@ -42,7 +42,7 @@ import { WORLD_DATA_SIZE } from './layout.ts';
 import { PICK_UNIFORM_SIZE } from './pick.ts';
 
 /**
- * `EntityUpdateUniforms` -- 96 bytes.
+ * `EntityUpdateUniforms` -- 112 bytes.
  *
  *   world      : WorldData  (32)  offset 0
  *   canvas_res : vec4f      (16)  offset 32   xy: canvas   zw: strafe field
@@ -50,7 +50,8 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   flags      : vec4f      (16)  offset 64   x: frame_count(i)  y: strafe_active(i)
  *                                             z: walls_strength  w: trails_strength
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
- *                                             zw: reserved
+ *                                             z: local drive remaining   w: reserved
+ *   birth      : vec4f      (16)  offset 96   xyz: world point or normal   w: reach
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
  * `textureSize(canvas_texture, 0)` at five sites per invocation
@@ -58,7 +59,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  * via reset/fence, and `:384`); at 600k entities x 30 sub-steps that is not
  * free, and the value is constant for the whole pass anyway.
  */
-export const ENTITY_UPDATE_UNIFORM_SIZE = 96;
+export const ENTITY_UPDATE_UNIFORM_SIZE = 112;
 
 /** `CanvasUniforms` -- 48 bytes. world (32) + flags (16). */
 export const CANVAS_UNIFORM_SIZE = 48;
@@ -158,6 +159,7 @@ export function packEntityUpdateUniforms(
   strafeFieldActive: boolean,
   strengths: FieldStrengths,
   camera: CameraStrengths = NO_CAMERA,
+  birth: import('./birthField.ts').BirthField | null = null,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -186,9 +188,14 @@ export function packEntityUpdateUniforms(
   f32[AFTER_WORLD + 10] = strengths.walls;
   f32[AFTER_WORLD + 11] = strengths.trails;
 
-  // camera: x walls, y trails, zw reserved (left zero)
+  // camera: x walls, y trails, z remaining drive inside the birth field, w reserved
   f32[AFTER_WORLD + 12] = camera.walls;
   f32[AFTER_WORLD + 13] = camera.trails;
+  if (birth) {
+    f32[AFTER_WORLD + 14] = birth.quiet;
+    f32.set(birth.center, AFTER_WORLD + 16);
+    f32[AFTER_WORLD + 19] = birth.radius;
+  }
 
   return buffer;
 }

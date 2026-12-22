@@ -1056,7 +1056,9 @@ export class Orchestrator implements CommandBus {
       Object.assign(this.evolver.coreView, {
         steps: Math.max(1, Math.trunc(this.recorder?.settings.physicsSteps ?? this.prefs.physicsSteps)),
         sqrtWorldSize: this.system.sqrtWorldSize,
-        gathered: this.gathered?.value ?? null,
+        gathered: this.wasFalling ? this.gathered?.value ?? null : null,
+        nearby: this.wasFalling ? this.gathered?.nearby ?? null : null,
+        concentration: this.wasFalling ? this.gathered?.initial ?? null : null,
       });
       if (this.temperatureProbe !== null && this.evolver.arrivals !== this.seenArrivals) {
         // A new favorite: the stillness sensor starts fresh (see `Evolver.arrivals`).
@@ -1169,6 +1171,10 @@ export class Orchestrator implements CommandBus {
     // about a tenth of its speed remains after ~0.5 s. See entityUpdate.wgsl.
     this.system.coast = this.prefs.glide ? 0.9975 : 0;
     this.system.pathCircle = this.evolver.pathCircle;
+    const core = this.evolver.core;
+    const birth = core?.field(this.camera.state, this.system.canvasSize,
+      this.project.world.boundaryConditions === BC.WRAP) ?? null;
+    this.system.birth = birth;
     const at = sampleAt(schedule);
 
     const config = selectedConfig(this.project);
@@ -1389,11 +1395,11 @@ export class Orchestrator implements CommandBus {
 
     // TEMPERATURE: a small sampled readback of particle velocities, once a
     // second, so the evolver and the log know when the run has gone still.
-    if (this.evolver.core?.phase === 'fall' && !this.paused && !letterSystem) {
+    if (core && birth && !this.paused && !letterSystem) {
       this.gathered ??= new GatheredProbe(this.device);
       if (!this.wasFalling) this.gathered.reset();
       this.wasFalling = true;
-      this.gathered.record(encoder, this.system.entityBufferForSand(), this.system.entityCount, performance.now());
+      this.gathered.record(encoder, this.system.entityBufferForSand(), this.system.entityCount, performance.now(), birth, core.critical);
     } else if (this.evolver.core?.phase !== 'fall') this.wasFalling = false;
     this.temperatureProbe ??= new TemperatureProbe(this.device);
     if (!this.paused && this.probesEnabled) {

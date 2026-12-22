@@ -7,7 +7,8 @@ import { coreBorn } from '../creatures/coreBorn.js';
 import { forecastProject, TRAITS } from '../creatures/predictor.js';
 import { nextStop, type Ask } from '../creatures/breeder.js';
 import { makeProject, type Project } from '../project/project.ts';
-import { gatheredIn } from '../telemetry/gathered.ts';
+import { gathering } from './gathering.ts';
+import { concentration, gatheredIn, sampleCore } from '../telemetry/gathered.ts';
 import { Core, FAST, pullSetting } from './core.ts';
 import { Evolver, familyOf } from './evolve.ts';
 
@@ -18,7 +19,7 @@ const preset = (path: string): Project => {
 const flies = preset('Favorites/Flies'), marble = preset('Favorites/Marble'), orbit = preset('Favorites/Orbit');
 
 /** Plays frames until `until`, telling the evolver how much has fallen in. */
-function play(ev: Evolver, until: () => boolean, gathered: () => number | null = () => ev.core && ev.core.clock > 1.5 ? 1 : 0): Project {
+function play(ev: Evolver, until: () => boolean, gathered: () => number | null = () => ev.core && ev.core.clock > 4.5 ? 1 : 0): Project {
   let p = ev.current()!;
   for (let i = 0; i < 9000 && !until(); i++) {
     ev.coreView.gathered = gathered();
@@ -47,10 +48,13 @@ test('Flies is known by its rule, and judged on what it does out of a clump', ()
 test('everything falls in fast forward, and the creature comes out exactly as saved', () => {
   const ev = evolver();
   play(ev, () => ev.core !== null);
-  const falling = play(ev, () => ev.core!.clock > 1.2).configs[0]!;
+  const beforePull = ev.current()!.configs[0]!.globalForceMult;
+  assert.equal(ev.core!.critical, .75);
+  const falling = play(ev, () => ev.core!.clock > 4.1).configs[0]!;
   assert.equal(falling.radialGravity, true);
   assert.ok(falling.gravityStrafe > .3);
-  assert.ok(falling.globalForceMult < .1 * marble.configs[0]!.globalForceMult + 1e-9 || falling.globalForceMult < .05);
+  assert.equal(falling.globalForceMult, beforePull); // damping is local in the shader
+  assert.ok(ev.core!.quiet < .03);
   assert.equal(ev.steps, FAST);
   assert.notEqual(ev.subject?.name, 'Flies');
 
@@ -63,7 +67,7 @@ test('everything falls in fast forward, and the creature comes out exactly as sa
   assert.equal(ev.steps, FAST);
   assert.equal(ev.subject?.name, 'Flies');
 
-  play(ev, () => ev.core!.phase === 'stay' && ev.core!.clock > 1.1);
+  play(ev, () => ev.core!.phase === 'stay' && ev.core!.clock > 4.1);
   assert.equal(ev.steps, 1);
   const before = ev.arrivals;
   play(ev, () => ev.arrivals > before);
@@ -76,7 +80,7 @@ test('everything falls in fast forward, and the creature comes out exactly as sa
   assert.equal(ev.subject?.name, 'Flies');
 });
 
-test('without a reading the fall goes by the clock, and stopping halfway takes the pull away', () => {
+test('without a reading the fall estimates distance, and stopping halfway takes the pull away', () => {
   const ev = evolver();
   play(ev, () => ev.core?.phase === 'emerge', () => null);
   const other = evolver();
@@ -109,4 +113,168 @@ test('the pull is set in the slider\'s own units, and a studio already running f
   assert.ok(pullSetting(.0005, 1) < pullSetting(.005, 1));
   assert.equal(new Core(100, 10).steps(30, FAST), 30);
   assert.equal(gatheredIn(new Float32Array([0, .01, 0, 0, 0, 0, 0, 0, .5, .5, 0, 0, 0, 0, 0, 0])), .5);
+});
+
+test('the physical pull starts at zero and takes four seconds to build', () => {
+  for (const fps of [24, 60, 120]) {
+    const c = new Core(280, 10);
+    const view = { steps: 1, sqrtWorldSize: .7, gathered: 0 };
+    let ran = 1;
+    assert.equal(c.pull, 0);
+    assert.equal(c.quiet, 1);
+    const rates: number[] = [];
+    for (let i = 0; i < 4 * fps; i++) {
+      c.step(1 / fps, ran, view);
+      ran = c.steps(1, FAST);
+      // Decode the actual WGSL gravity, including the zero knee.
+      const perTick = c.pull <= .05 ? 0 : .005 * 10 ** (4 * (c.pull - 1)) / view.sqrtWorldSize;
+      rates.push(perTick * ran * fps);
+    }
+    const max = rates.at(-1)!;
+    assert.ok(max > .48 && max < .51);
+    assert.ok(rates[fps - 1]! < .11 * max);
+    assert.ok(Math.abs(rates[2 * fps - 1]! / max - .5) < 1e-5);
+    assert.ok(rates.every((v, i) => !i || v >= rates[i - 1]! - 1e-8));
+    c.step(1 / fps, ran, { ...view, gathered: .96 });
+    assert.ok(c.pull > 0 && c.pull < 1);
+  }
+});
+
+test('release on the first sufficient sample, even before the speed ramp finishes', () => {
+  const small = new Core(280, 10, .15), large = new Core(280, 10, .85);
+  const v = { steps: 1, sqrtWorldSize: 1, gathered: .149 };
+  for (const c of [small, large]) {
+    for (let i = 0; i < 60; i++) assert.equal(c.step(1 / 60, c.steps(1, FAST), v), false);
+    assert.ok(c.pull > 0);
+  }
+  v.gathered = .15;
+  const before = small.steps(1, FAST);
+  assert.ok(small.step(1 / 60, before, v));
+  assert.equal(small.pull, 0);
+  assert.equal(small.quiet, 1);
+  assert.ok(Math.abs(small.steps(1, FAST) - before) <= 1);
+  assert.equal(large.step(1 / 60, large.steps(1, FAST), v), false);
+  assert.ok(large.pull > 0);
+  v.gathered = 1;
+  const ready = new Core(280, 10);
+  assert.ok(ready.step(1 / 60, 1, v));
+  assert.equal(ready.pull, 0);
+  assert.equal(ready.steps(1, FAST), 1);
+});
+
+test('playback eases all the way back to the selected rate, even with a short stay', () => {
+  for (const [own, fast] of [[1, 8], [2, 3], [4, 8], [8, 8], [12, 8]] as const) {
+    const c = new Core(280, 1);
+    const view = { steps: own, sqrtWorldSize: 1, gathered: 0 };
+    const advance = () => {
+      c.step(1 / 60, c.steps(own, fast), view, fast);
+      const steps = c.steps(own, fast);
+      assert.equal(steps, c.steps(own, fast));
+      assert.ok(Number.isInteger(steps) && steps >= own && steps <= Math.max(own, fast));
+      return steps;
+    };
+    for (let i = 0; i < 270; i++) advance();
+    assert.equal(c.steps(own, fast), Math.max(own, fast));
+    view.gathered = 1;
+    for (let i = 0; i < 300 && c.phase !== 'stay'; i++) advance();
+    assert.equal(c.phase, 'stay');
+    const rates = Array.from({ length: 4 }, () => Array.from({ length: 60 }, advance)
+      .reduce((a, b) => a + b, 0) / 60);
+    if (own < fast) {
+      assert.ok(rates.every((v, i) => v > own && (!i || v < rates[i - 1]!)));
+      assert.ok(rates[0]! > fast - .1 * (fast - own));
+      assert.ok(rates[3]! < own + .1 * (fast - own));
+    }
+    for (let i = 0; i < 80; i++) assert.equal(advance(), own);
+    assert.equal(c.phase, 'done');
+  }
+});
+
+test('missing readings still use the creature target and an unchanging reading cannot trap the fall', () => {
+  const frames = (goal: number, gathered: number | null) => {
+    const c = new Core(280, 10, goal);
+    for (let i = 1; i <= 620; i++) {
+      if (c.step(1 / 60, c.steps(1, FAST), { steps: 1, sqrtWorldSize: 1, gathered })) {
+        assert.equal(c.pull, 0);
+        return i;
+      }
+    }
+    throw new Error('unbounded fall');
+  };
+  assert.ok(frames(.15, null) < frames(.97, null));
+  assert.ok(frames(.97, 0) >= 600);
+});
+
+const camera = (spherical = false) => ({
+  pan: [0, 0] as const, zoom: 1, sphere: { spherical, yaw: 0, pitch: 0, zoom: 1 },
+});
+
+test('the field follows a curve, expands according to demand, then clears', () => {
+  const c = new Core(200, 10, .05), big = new Core(200, 10, .97);
+  const v = { steps: 1, sqrtWorldSize: 1, gathered: 0 };
+  const point = (core: Core) => core.field(camera(), [512, 1024], true);
+  const a = point(c)!;
+  assert.ok(a.radius < .3);
+  const advance = () => {
+    for (let i = 0; i < 120; i++) for (const k of [c, big]) k.step(1 / 60, k.steps(1, FAST), v);
+    return point(c)!;
+  };
+  const b = advance(), d = advance();
+  const [x, y] = a.center;
+  const area = (b.center[0] - x) * (d.center[1] - y) - (b.center[1] - y) * (d.center[0] - x);
+  assert.ok(Math.abs(area) > .005);
+  assert.ok(d.radius < point(big)!.radius && d.radius < 1);
+  assert.ok(d.quiet < .03);
+  c.step(1 / 60, FAST, { ...v, gathered: .05 });
+  assert.equal(point(c), null);
+  assert.ok(point(big));
+  assert.equal(Object.keys(gathering).length, 28);
+  assert.ok(Object.values(gathering).every(([m, n]) => m > 0 && m <= n && n <= .97));
+});
+
+test('the probe follows the source through a flat seam and the native sphere chart', () => {
+  const c = new Core(100, 10);
+  const sample = (x: number, y: number) => new Float32Array([x, y, 0, 0, 0, 0, 0, 0]);
+  const wide = Math.sqrt(.5);
+  const field = c.field(camera(), [512, 1024], true)!;
+  assert.equal(gatheredIn(sample(field.center[0], field.center[1]), field), 1);
+  assert.equal(gatheredIn(sample(0, 0), field), 0);
+  const edge = { ...field, center: [wide - .01, 0, 0] as const };
+  assert.equal(gatheredIn(sample(.01 - wide, 0), edge), 1);
+  assert.equal(gatheredIn(sample(.01 - wide, 0), { ...edge, wrap: false }), 0);
+  const globe = c.field(camera(true), [512, 1024], false)!;
+  assert.ok(Math.abs(Math.hypot(...globe.center) - 1) < 1e-6);
+  const back = { ...globe, center: [0, 0, -1] as const };
+  assert.equal(gatheredIn(sample(0, 0), back), 0);
+  for (const x of [-wide, wide]) for (const y of [-1 / wide, 1 / wide])
+    assert.equal(gatheredIn(sample(x, y), back), 1);
+  assert.equal(gatheredIn(sample(NaN, 0), back), null);
+});
+
+test('particles approaching the source soften the pull without triggering a premature birth', () => {
+  assert.deepEqual(sampleCore(new Float32Array([.06, 0, 0, 0, 0, 0, 0, 0])), { inside: 0, nearby: 1 });
+  const c = new Core(300, 20, .35);
+  const v = { steps: 1, sqrtWorldSize: 1, gathered: 0, nearby: 0 };
+  for (let i = 0; i < 250; i++) c.step(1 / 60, c.steps(1, FAST), v);
+  const pull = c.pull;
+  assert.equal(c.step(1 / 60, FAST, { ...v, nearby: .6 }), false);
+  assert.ok(c.pull > 0 && c.pull < pull);
+  assert.equal(c.step(1 / 60, FAST, { ...v, gathered: .35, nearby: .6 }), true);
+  assert.equal(c.pull, 0);
+});
+
+test('scattered and grouped starts choose different fixed targets, even across seams', () => {
+  const grouped = new Core(280, 10, gathering.Rhombus);
+  const scattered = new Core(280, 10, gathering.Rhombus);
+  const view = { steps: 1, sqrtWorldSize: 1, gathered: gathering.Rhombus![0] };
+  const field = grouped.field(camera(), [100, 100], true)!;
+  const pair = (a: number, b: number) => new Float32Array([a, a, 0, 0, 0, 0, 0, 0, b, b, 0, 0, 0, 0, 0, 0]);
+  const dense = concentration(pair(-.999, .999), field);
+  const loose = concentration(pair(-.5, .5), field);
+  assert.ok(dense !== null && dense > .99 && loose !== null && loose < .01);
+  assert.ok(grouped.step(1 / 60, 1, { ...view, concentration: dense }));
+  assert.equal(scattered.step(1 / 60, 1, { ...view, concentration: loose }), false);
+  assert.equal(scattered.step(1 / 60, 1, { ...view, concentration: dense }), false);
+  assert.equal(scattered.critical, gathering.Rhombus![1]);
+  assert.ok(scattered.step(1 / 60, 1, { ...view, gathered: scattered.critical }));
 });
