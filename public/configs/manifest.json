@@ -612,6 +612,10 @@
           "path": "Favorites/Firefly Knot.json"
         },
         {
+          "name": "Flies",
+          "path": "Favorites/Flies.json"
+        },
+        {
           "name": "Foam Coral",
           "path": "Favorites/Foam Coral.json"
         },
