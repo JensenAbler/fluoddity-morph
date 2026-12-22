@@ -6,12 +6,12 @@ import { packCamBrushUniforms, type CameraView } from './cameraUniforms.ts';
 import { packFrameAssemblyUniforms, NO_OVERLAYS } from '../assembler/assemblerUniforms.ts';
 import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
 
-test('only Native Sphere opts into curved physics', () => {
+test('every sphere depth preset uses native physics, with Torus and flat unchanged', () => {
   const s = new SphereOrbit();
   const view: CameraView = { canvasSize: [500, 820], windowSize: [380, 840], pan: [0,0], zoom: 1, sphere: s };
   const shell = () => new Float32Array(packFrameAssemblyUniforms(view, DEFAULT_PREFERENCES, true, NO_OVERLAYS))[7]!;
   s.toggle('sphere');
-  assert.ok(s.dots && !s.spherical && !s.toroidal);
+  assert.ok(s.spherical && !s.toroidal);
   assert.equal(shell(), 0);
   const brush = packCamBrushUniforms(view, 1);
   const ids = new Set<string>();
@@ -21,15 +21,15 @@ test('only Native Sphere opts into curved physics', () => {
     ids.add(preset.id);
     s.depth.apply(preset.mix);
     assert.equal(s.depth.pack(true).byteLength, 48);
-    assert.equal(s.spherical, false);
+    assert.equal(s.spherical, true);
     assert.deepEqual(packCamBrushUniforms(view, 1), brush);
   }
-  s.toggle('native');
-  assert.ok(s.spherical && !s.dots && shell() > 0);
+  s.depth.bypass = true;
+  assert.ok(s.spherical && shell() === 0);
   s.toggle('torus');
-  assert.ok(!s.spherical && !s.dots && shell() < 0);
+  assert.ok(!s.spherical && shell() < 0);
   s.toggle('sphere');
-  assert.ok(!s.spherical && s.dots);
+  assert.ok(s.spherical);
   s.toggle('sphere');
   assert.equal(s.enabled, false);
 });

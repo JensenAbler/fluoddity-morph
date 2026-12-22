@@ -1,68 +1,52 @@
-// The live 2D buffers are read-only. Each instance is a point in camera
+// The live sphere buffers are read-only. Each instance is a point in camera
 // space. The quad just gives it a circular, antialiased footprint.
 struct DotSettings {
     layers: vec4f, // source A, signed amount A, source B, signed amount B
-    shape: vec4f,  // gain, angle (turns), curve, chart
+    shape: vec4f,  // gain, angle (turns), curve, reserved
     lens: vec4f,   // size, inverse camera distance, solid, has GPU trails
 }
 @group(1) @binding(0) var<uniform> dots: DotSettings;
-@group(1) @binding(1) var currents: texture_2d<f32>;
-@group(1) @binding(2) var current_sampler: sampler;
+@group(1) @binding(1) var canvas_texture: texture_2d<f32>;
+@group(1) @binding(2) var canvas_sampler: sampler;
+#include "surfaceTrail.wgsl"
 
 const DOT_TAU = 6.28318530718;
-// One periodic coordinate, as (cos, sin). Evaluate on [-pi/2, pi/2]
-// so opposite sides of the texture meet at exactly the same angle.
-// Two Fourier terms in the Jacobi amplitude (q = exp(-pi)) compensate
-// for the different x and y scales of the double cover.
-fn wrapped_axis(p: f32) -> vec2f {
-    let shift = select(0.0, sign(p), abs(p) > 0.5);
-    let cs = sphere_cs((p - shift) * (DOT_TAU * 0.5));
-    let sin2 = 2.0 * cs.x * cs.y;
-    let cos2 = cs.x * cs.x - cs.y * cs.y;
-    let offset = sin2 * (0.086266738 + 0.0037348724 * cos2);
-    let rot = sphere_cs(offset);
-    let adjusted = cs * rot.x + vec2f(-cs.y, cs.x) * rot.y;
-    return select(adjusted, -adjusted, shift != 0.0);
-}
 
-fn dot_normal(uv: vec2f, chart: i32) -> vec3f {
-    if (chart == 1) { return sphere_decode(uv); }
-    let p = uv * 2.0 - 1.0;
-    if (chart == 2) {
-        let a = p * vec2f(PI, PI * 0.5);
-        return normalize(vec3f(sin(a.x) * cos(a.y), sin(a.y), cos(a.x) * cos(a.y)));
+/** A fixed reference axis on the globe, independent of the camera.
+ * +Z is the center of the storage chart. The two poles are extrema
+ * of height, so rings and bands never depend on longitude there. */
+fn sphere_pattern(source: i32, n: vec3f, wave: f32, heading: f32) -> f32 {
+    let r = 0.5 * (1.0 - n.z);
+    switch source {
+        case 11: { return -n.z; }
+        case 12: { return cos(n.y * wave + heading); }
+        case 13: { return cos(n.x * wave + heading); }
+        case 14: { return cos(r * wave * 3.0 + heading); }
+        case 15: { return sin(n.x * wave * 2.0) * sin(n.y * wave * 2.0); }
+        case 25: {
+            let s = dot(n.xy, n.xy);
+            // Build cos/sin(3θ) from the unit direction. atan2 on signed
+            // zero at a chart edge can flip an arm to the opposite radius.
+            let d = n.xy * inverseSqrt(max(s, 1e-12));
+            let triple = vec2f(d.x * (4.0 * d.x * d.x - 3.0), d.y * (3.0 - 4.0 * d.y * d.y));
+            let phase = r * wave * 2.0 + heading;
+            return smoothstep(0.0, 0.004, s) * dot(triple, vec2f(cos(phase), -sin(phase)));
+        }
+        default: { return 0.0; }
     }
-
-    // A smooth, doubly periodic map. Unlike joining triangular faces by
-    // position, the tangents agree across both seams and every former fold.
-    // At the four isolated branch points (u,v each 1/4 or 3/4) the tangent
-    // shrinks smoothly to zero. Retain the original 45 degree orientation.
-    let x = wrapped_axis(p.x);
-    let y = wrapped_axis(p.y);
-    let s = vec2f(x.y, y.y);
-    let xy = s * sqrt(vec2f(1.0) - 0.5 * s.yx * s.yx);
-    let side = vec2f(xy.x + xy.y, xy.y - xy.x) * 0.7071067811865476;
-    return normalize(vec3f(side, x.x * y.x));
 }
 
-// The radius must also join. Preserve the original signal over the center
-// of the field and smoothly blend in the periodic copy near an edge.
-// For p in [-1,1], the mirrored offset differs by one full period.
-// Both ends then evaluate the same pair with the same first derivative.
-fn wrapped_weight(p: f32) -> f32 {
-    return 0.5 * smoothstep(0.60, 1.0, abs(p));
-}
-fn wrapped_band(p: f32, wave: f32, phase: f32) -> f32 {
-    let other = p - 2.0 * sign(p);
-    return mix(cos(p * wave + phase), cos(other * wave + phase), wrapped_weight(p));
-}
-fn wrapped_direction(p: vec2f) -> vec2f {
-    // Odd, with value 0 and slope -2 at both endpoints.
-    return p * (vec2f(1.0) - p * p);
-}
-fn wrapped_distance(p: vec2f) -> f32 {
-    let t = max(abs(p) - vec2f(0.75), vec2f(0.0)) * 4.0;
-    return length(abs(p) - 0.125 * t * t);
+// Lift a local direction into the sphere's frame before measuring it.
+// Dot and cross products fade naturally where a direction is undefined.
+fn sphere_motion(source: i32, n: vec3f, v: vec2f, heading: f32) -> f32 {
+    let tangent = sphere_basis(n) * v;
+    switch source {
+        case 4: { return tangent.x; }
+        case 5: { return tangent.y; }
+        case 6: { return -tangent.z; }
+        case 7: { return cross(n, tangent).z; }
+        default: { return dot(tangent.xy, vec2f(cos(heading), sin(heading))); }
+    }
 }
 
 // Return neutral on grey. Treat hue as an angle so red wraps continuously.
@@ -83,76 +67,41 @@ fn dot_hash(i: u32) -> f32 {
     let h = (v ^ (v >> 16u)) * 2246822519u;
     return f32(h >> 8u) * (2.0 / 16777216.0) - 1.0;
 }
-fn dot_signal(source: i32, uv: vec2f, e: Entity, id: u32, rgb: vec3f) -> f32 {
+fn dot_signal(source: i32, n: vec3f, e: Entity, id: u32, rgb: vec3f) -> f32 {
     let g = dots.shape.x;
     let angle = dots.shape.y;
-    let p = 2.0 * uv - 1.0;
     let v = e_vel(e);
     let dir = dot_unit(v);
     let heading = DOT_TAU * angle;
     let wave = DOT_TAU * g;
-    let wrapped = dots.shape.w == 0.0;
     let cohort = u32(max(0.0, e_col_params(e).y));
     // The four trail sources sample the same current front buffer as TRAIL.
     // Guided letters have no such texture. They get a neutral contribution.
     if (source >= 16 && source <= 19) {
-        if (dots.lens.w == 0.0) { return 0.0; }
-        let flow = textureSampleLevel(currents, current_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
+        let flow = sphere_trail_at(n, n, u.canvas_res.xy) / CANVAS_VALUE_SCALE;
         if (source == 16) { return 2.0 * length(flow) * g * 24.0 - 1.0; }
         let f = dot_unit(flow);
         if (source == 17) { return g * dot(dir, f); }
         if (source == 18) { return g * dot_cross(dir, f); }
-        return g * dot(f, vec2f(cos(heading), sin(heading)));
+        return g * sphere_motion(source, n, f, heading);
     }
     switch source {
         case 0: { return g * hue_peak(rgb, angle, 1.0); }
         // Scale velocity relative to particle size, which follows world scale.
         case 1: { return 2.0 * length(v) * g / max(e_size(e), 1e-7) - 1.0; }
         case 2: { return tanh(g * e_col_params(e).x); }
-        case 3: { return g * dot(dir, vec2f(cos(heading), sin(heading))); }
-        case 4: { return g * v.x / max(e_size(e), 1e-7); }
-        case 5: { return g * v.y / max(e_size(e), 1e-7); }
-        case 6, 7: {
-            var radial = dot_unit(e_pos(e));
-            if (wrapped) {
-                let axis = wrapped_direction(p) * world_half_extent_from_res(u.canvas_res.xy);
-                radial = axis * inverseSqrt(dot(axis,axis) + 0.0009);
-            }
-            return g * select(dot(radial, dir), dot_cross(radial, dir), source == 7);
-        }
+        case 3, 6, 7: { return g * sphere_motion(source, n, dir, heading); }
+        case 4, 5: { return g * sphere_motion(source, n, v, heading) / max(e_size(e), 1e-7); }
         case 8: { return g * dot_hash(cohort); }
         case 9: { return g * (f32(cohort & 1u) * 2.0 - 1.0); }
         case 10: { return g * dot_hash(id); }
-        case 11, 14: {
-            let r = select(length(p), wrapped_distance(p), wrapped);
-            if (source == 11) { return g * (r * 1.65 - 1.0); }
-            return cos(r * wave * 3.0 + heading);
-        }
-        case 12, 13: {
-            let axis = select(p.x, p.y, source == 12);
-            if (wrapped) { return wrapped_band(axis, wave, heading); }
-            return cos(axis * wave + heading);
-        }
-        case 15: {
-            if (wrapped) {
-                return wrapped_band(p.x, wave * 2.0, -0.5 * PI)
-                     * wrapped_band(p.y, wave * 2.0, -0.5 * PI);
-            }
-            return sin(p.x * wave * 2.0) * sin(p.y * wave * 2.0);
-        }
+        case 11: { return g * sphere_pattern(source, n, wave, heading); }
+        case 12, 13, 14, 15, 25: { return sphere_pattern(source, n, wave, heading); }
         case 20: { return g * (2.0 * dot(rgb, vec3f(0.2126, 0.7152, 0.0722)) - 1.0); }
         case 21: { return g * (2.0 * rgb.r - 1.0); }
         case 22: { return g * (2.0 * rgb.g - 1.0); }
         case 23: { return g * (2.0 * rgb.b - 1.0); }
         case 24: { return hue_peak(rgb, angle, max(2.0, round(g * 3.0))); }
-        case 25: {
-            let axis = select(p, wrapped_direction(p), wrapped);
-            let axis2 = dot(axis,axis);
-            if (axis2 < 1e-12) { return 0.0; }
-            let r = select(length(p), wrapped_distance(p), wrapped);
-            let fade = select(1.0, smoothstep(0.0, 0.004, axis2), wrapped);
-            return fade * cos(3.0 * atan2(axis.y,axis.x) + r * wave * 2.0 + heading);
-        }
         default: { return 0.0; }
     }
 }
@@ -168,9 +117,11 @@ fn shape_depth(x: f32, curve: i32) -> f32 {
         default: { return t; }
     }
 }
-fn relief(layer: vec2f, uv: vec2f, e: Entity, id: u32, rgb: vec3f) -> f32 {
+fn relief(layer: vec2f, n: vec3f, e: Entity, id: u32, rgb: vec3f) -> f32 {
     if (layer.y == 0.0) { return 0.0; }
-    let x = dot_signal(i32(layer.x), uv, e, id, rgb);
+    // Bypass the curve too: even a zero signal would displace dots with Fold.
+    if (dots.lens.w == 0.0 && layer.x >= 16.0 && layer.x <= 19.0) { return 0.0; }
+    let x = dot_signal(i32(layer.x), n, e, id, rgb);
     return layer.y * shape_depth(x, i32(dots.shape.z));
 }
 
@@ -192,10 +143,11 @@ fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) id: u32)
     appearance.col_params = e_col_params(e);
     let rgb = particle_rgb(appearance);
     let uv = clamp(world_to_uv(e_pos(e), u.canvas_res.xy), vec2f(0.0), vec2f(1.0));
-    let a = relief(dots.layers.xy, uv, e, id, rgb);
-    let b = relief(dots.layers.zw, uv, e, id, rgb);
+    let n = sphere_decode(uv);
+    let a = relief(dots.layers.xy, n, e, id, rgb);
+    let b = relief(dots.layers.zw, n, e, id, rgb);
     let radius = 1.0 + clamp(a + b, -0.78, 0.78);
-    let pos = rotate_globe(dot_normal(uv, i32(dots.shape.w)), u.camera) * radius;
+    let pos = rotate_globe(n, u.camera) * radius;
 
     // Perspective camera facing -Z. z/w increases from 0 to 1 between
     // the near and far planes. Keep the whole cloud in front of the lens.

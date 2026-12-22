@@ -1383,6 +1383,7 @@ export class Orchestrator implements CommandBus {
         pan: this.camera.state.pan,
         zoom: this.camera.state.zoom,
         sphere: this.camera.state.sphere,
+        trailMap: this.showingTrailMap,
       },
       this.prefs,
       letterSystem ? NO_OVERLAYS : this.overlayState(),
@@ -1478,6 +1479,7 @@ export class Orchestrator implements CommandBus {
           pan: this.camera.state.pan,
           zoom: this.camera.state.zoom,
           sphere: this.camera.state.sphere,
+          trailMap: this.showingTrailMap,
         },
         this.prefs,
         {
@@ -3060,14 +3062,7 @@ export class Orchestrator implements CommandBus {
       // (`CommandVisit` says why). These two are button presses like any other.
       case 'toggleCameraMode':
         this.archive.recordCommand('toggleCameraMode', 'toggle camera mode');
-        // The remapped cloud has no single trail surface. M returns to
-        // the original 2D field without changing its physics.
-        if (this.camera.state.sphere.dots) {
-          this.camera.state.sphere.enabled = false;
-          this.camera.state.mode = 'trail';
-        } else {
-          this.camera.state.toggleMode();
-        }
+        this.camera.state.toggleMode();
         return;
 
       case 'resetCamera':
@@ -4649,6 +4644,10 @@ export class Orchestrator implements CommandBus {
    */
   get cameraState(): CameraState {
     return this.camera.state;
+  }
+
+  get showingTrailMap(): boolean {
+    return this.camera.state.usesTrailMap(this.letters.isGuided);
   }
 
   /**

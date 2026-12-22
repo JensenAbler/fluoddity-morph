@@ -62,7 +62,6 @@ import { MENU_HELP } from './menuHelp.ts';
 export interface MenuBarOptions {
   readonly onToggleSurface?: (surface: import('../camera/sphere.ts').Surface) => void;
   readonly onSphereDepth?: () => void;
-  readonly isNativeSphere?: () => boolean;
   readonly isSphere?: () => boolean;
   readonly isTorus?: () => boolean;
   readonly send: (command: Command) => void;
@@ -634,7 +633,6 @@ export class MenuBar {
         this.addItem(body, 'Sphere View', () => toggleSurface('sphere'), '', this.opts.isSphere);
         if (this.opts.onSphereDepth) this.addItem(body, 'Sphere Depth…', this.opts.onSphereDepth);
         this.addItem(body, 'Torus View', () => toggleSurface('torus'), '', this.opts.isTorus);
-        this.addItem(body, 'Native Sphere', () => toggleSurface('native'), '', this.opts.isNativeSphere);
       }
       this.addItem(body, 'Reset View', () => this.opts.send({ kind: 'resetCamera' }), 'Home');
       // Under Reset View because both discard editor state you did not save --

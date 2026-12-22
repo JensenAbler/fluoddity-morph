@@ -36,13 +36,13 @@ test('globe camera is independent and never changes the saved flat view', () => 
   assert.equal(state.zoom, 2.5);
 });
 
-test('particles, trail map, display and capture use one projection block', () => {
+test('native trail map, display and capture use one projection block', () => {
   const sphere = new SphereOrbit();
-  const v: CameraView = {canvasSize:[512,1024], windowSize:[900,520], pan:[1,-1], zoom:2, sphere};
+  const v: CameraView = {trailMap:true, canvasSize:[512,1024], windowSize:[900,520], pan:[1,-1], zoom:2, sphere};
   const pose = (b: ArrayBuffer): number[] => Array.from(new Float32Array(b,16,4));
   const flat = [1,-1,2,0];
   assert.deepEqual(pose(packCameraViewUniforms(v)), flat);
-  sphere.toggle('native');
+  sphere.toggle('sphere');
   sphere.turn(1.2, -0.32);
   sphere.magnify(1.4);
   const expected = [Math.sin(sphere.yaw),Math.cos(sphere.yaw),Math.sin(sphere.pitch),1.4*GLOBE_RADIUS].map(Math.fround);
@@ -54,6 +54,21 @@ test('particles, trail map, display and capture use one projection block', () =>
   })),expected);
   sphere.enabled = false;
   assert.deepEqual(pose(packCamBrushUniforms(v,0)),flat);
+});
+
+test('editing depth and viewing trails never leave native physics', () => {
+  const state = new CameraState({ mode: 'trail' });
+  state.sphere.toggle('torus');
+  state.showSphereDepth();
+  assert.ok(state.sphere.spherical && state.sphere.depth.open);
+  assert.equal(state.usesTrailMap(), false);
+  state.sphere.turn(1, 0);
+  state.toggleMode();
+  assert.ok(state.sphere.spherical && state.usesTrailMap());
+  assert.equal(state.usesTrailMap(true), false);
+  state.showSphereDepth();
+  assert.equal(state.usesTrailMap(), false);
+  assert.equal(state.sphere.yaw, 1);
 });
 
 test('surface switch changes the physics selector and keeps all camera passes in sync', () => {
@@ -70,7 +85,7 @@ test('surface switch changes the physics selector and keeps all camera passes in
     const expected = Math.fround(sign * GLOBE_RADIUS);
     assert.equal(radius(packCameraViewUniforms(view)), expected);
     assert.equal(radius(packCamBrushUniforms(view, 0)), expected);
-    assert.equal(radius(packFrameAssemblyUniforms(view, DEFAULT_PREFERENCES, true, NO_OVERLAYS)), expected);
+    assert.equal(radius(packFrameAssemblyUniforms(view, DEFAULT_PREFERENCES, true, NO_OVERLAYS)), sign > 0 ? 0 : expected);
   };
   check(0);
   sphere.toggle('torus');
@@ -80,9 +95,9 @@ test('surface switch changes the physics selector and keeps all camera passes in
   state.reset();
   assert.equal(sphere.pitch, tilt);
   check(-1);
-  sphere.toggle('native');
+  sphere.toggle('sphere');
   check(1);
-  sphere.toggle('native');
+  sphere.toggle('sphere');
   check(0);
   assert.deepEqual(state.pan, [-0.15, 0.4]);
   assert.equal(state.zoom, 1.2);

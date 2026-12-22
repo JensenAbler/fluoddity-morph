@@ -165,7 +165,7 @@ export class Soundscape {
     const { orbit } = frame;
     // Copied now: the globe goes on turning while the reading is in flight.
     const project = orbit.enabled
-      ? projectGlobe(orbit.yaw, orbit.pitch, orbit.dots ? orbit.depth.mix.chart : 1)
+      ? projectGlobe(orbit.yaw, orbit.pitch)
       : projectFlat(frame.pan, frame.zoom, frame.system.canvasSize);
     const look: Look = {
       sensitivity: frame.sensitivity, offset: frame.offset, byCohort: frame.byCohort, project,

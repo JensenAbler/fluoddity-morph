@@ -1,17 +1,12 @@
-import { CHARTS, CURVES, DEPTH_PRESETS, SOURCES, validMix, type DepthMix } from '../camera/depth.ts';
+import { depthFields, CURVES, DEPTH_PRESETS, SOURCES, validMix, type DepthMix } from '../camera/depth.ts';
 import type { SphereOrbit } from '../camera/sphere.ts';
 import type { Telemetry } from './telemetry.ts';
 
-// The order and units of the v1 link are fixed. Only active render parameters
-// leave the device, never saved names, arbitrary storage keys or the list.
-function fields(m: DepthMix): DepthMix {
-  const { a, b, amount, second, gain, angle, curve, chart, size, perspective, solid } = m;
-  return { a, b, amount, second, gain, angle, curve, chart, size, perspective, solid };
-}
-
+// v1 reserves one slot for the old chart. Emit the native chart's old value
+// for compatibility and accept all three historical values on input.
 export function encodeDepthCode(m: DepthMix, bypass: boolean): string {
   return ['v1', m.a, m.b, m.amount, m.second, m.gain, m.angle, m.curve,
-    m.chart, m.size, m.perspective, Number(m.solid), Number(bypass)].join(',');
+    1, m.size, m.perspective, Number(m.solid), Number(bypass)].join(',');
 }
 
 export function parseDepthCode(code: string | null): { mix: DepthMix; bypass: boolean } | null {
@@ -20,7 +15,8 @@ export function parseDepthCode(code: string | null): { mix: DepthMix; bypass: bo
   if (parts.length !== 12 || parts.some(s => !s || !/^-?\d+(\.\d+)?(e-?\d+)?$/.test(s))) return null;
   const [a,b,amount,second,gain,angle,curve,chart,size,perspective,solid,bypass] = parts.map(Number);
   if ((solid !== 0 && solid !== 1) || (bypass !== 0 && bypass !== 1)) return null;
-  const mix = { a,b,amount,second,gain,angle,curve,chart,size,perspective,solid: !!solid };
+  if (chart !== 0 && chart !== 1 && chart !== 2) return null;
+  const mix = { a,b,amount,second,gain,angle,curve,size,perspective,solid: !!solid };
   return validMix(mix) ? { mix, bypass: !!bypass } : null;
 }
 
@@ -29,9 +25,9 @@ export function sphereView(orbit: SphereOrbit) {
   const surface = orbit.enabled ? orbit.surface : 'flat';
   if (!orbit.enabled) return { surface } as const;
   const camera = { yaw: orbit.yaw, pitch: orbit.pitch, zoom: orbit.zoom, spinning: orbit.spinning };
-  if (!orbit.dots) return { surface, camera } as const;
+  if (!orbit.spherical) return { surface, camera } as const;
   const { bypass } = orbit.depth;
-  const mix = fields(orbit.depth.mix);
+  const mix = depthFields(orbit.depth.mix);
   const code = encodeDepthCode(mix, bypass);
   const preset = DEPTH_PRESETS.find(p => encodeDepthCode(p.mix, false) === encodeDepthCode(mix, false));
   return {
@@ -39,7 +35,7 @@ export function sphereView(orbit: SphereOrbit) {
     depth: {
       version: 1, mix, bypass, code, preset: preset?.id ?? 'custom',
       sourceA: SOURCES[mix.a]![0], sourceB: SOURCES[mix.b]![0],
-      response: CURVES[mix.curve], projection: CHARTS[mix.chart],
+      response: CURVES[mix.curve], projection: 'Native sphere',
       overlap: mix.solid ? 'Nearest dot' : 'Glow through',
     },
   } as const;
@@ -65,7 +61,7 @@ export class DepthLog {
   }
 
   observe(): void {
-    const now = this.orbit().dots;
+    const now = this.orbit().spherical;
     if (now !== this.active) this.record(now ? 'enter' : 'leave');
   }
 
@@ -79,7 +75,7 @@ export class DepthLog {
     this.sliding = undefined;
     try {
       const orbit = this.orbit();
-      this.active = orbit.dots;
+      this.active = orbit.spherical;
       const immediate = action === 'shuffle' || action === 'save' || action === 'restore' ||
         action === 'latest' || action === 'replay' || action === 'missing';
       this.telemetry.event('sphereDepth', {

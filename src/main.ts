@@ -309,9 +309,12 @@ async function start(): Promise<void> {
   // and the prompt stays honest. See `describeChanges`.
   const cameraState = orchestrator.cameraState;
   if (params.has('torus') && params.get('torus') !== '0') cameraState.sphere.toggle('torus');
-  else if (params.get('sphere') === 'native') cameraState.sphere.toggle('native');
-  else if (params.has('sphere') && params.get('sphere') !== '0') cameraState.sphere.toggle('sphere');
-  const refreshDepth = bindDepth(cameraState.sphere, params, orchestrator);
+  else if (params.has('sphere') && params.get('sphere') !== '0') {
+    cameraState.sphere.toggle('sphere');
+    // Old bare native links open on the surface. An explicit mix always wins.
+    cameraState.sphere.depth.bypass = params.get('sphere') === 'native' && !params.has('depth');
+  }
+  const refreshDepth = bindDepth(params, orchestrator);
   bindSphere(canvas, cameraState.sphere);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
@@ -492,7 +495,7 @@ async function start(): Promise<void> {
     ? null
     : new Panel({
         bus: orchestrator,
-        sphere: cameraState.sphere,
+        cameraState,
         // What a share image is captured from. The element this file already
         // holds, rather than one the panel looks up for itself -- see
         // `PanelOptions.canvas`.

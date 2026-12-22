@@ -42,6 +42,8 @@ import { GLOBE_RADIUS, type SphereOrbit } from './sphere.ts';
 /** The view half of every camera uniform: sizes, pan and zoom. */
 export interface CameraView {
   readonly sphere?: Readonly<SphereOrbit>;
+  /** The native trail pass keeps its fixed globe rim, including in captures. */
+  readonly trailMap?: boolean;
   readonly canvasSize: readonly [number, number];
   readonly windowSize: readonly [number, number];
   readonly pan: readonly [number, number];

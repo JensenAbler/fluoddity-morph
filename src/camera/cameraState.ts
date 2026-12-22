@@ -259,6 +259,17 @@ export class CameraState {
     this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
   }
 
+  /** Guided letters have particles but no trail texture. */
+  usesTrailMap(particlesOnly = false): boolean {
+    return this.mode === 'trail' && !particlesOnly;
+  }
+
+  showSphereDepth(): void {
+    if (!this.sphere.spherical) this.sphere.toggle('sphere');
+    this.mode = 'particles';
+    this.sphere.depth.open = true;
+  }
+
   toggleMode(): void {
     this.mode = nextCameraMode(this.mode);
   }

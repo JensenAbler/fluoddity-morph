@@ -157,7 +157,6 @@ export class Camera {
   private dotSolid: GPURenderPipeline | null = null;
   private dotLayout: GPUBindGroupLayout | null = null;
   private dotGroups = new WeakMap<GPUTextureView, GPUBindGroup>();
-  private wrappedDotGroups = new WeakMap<GPUTextureView, GPUBindGroup>();
   private readonly dotUniforms: GPUBuffer;
   private depthTarget: GPUTexture | null = null;
   private depthView: GPUTextureView | null = null;
@@ -478,7 +477,6 @@ export class Camera {
       ],
     });
     this.dotGroups = new WeakMap();
-    this.wrappedDotGroups = new WeakMap();
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.particleLayout, this.dotLayout] });
     const createDots = (solid: boolean) => device.createRenderPipeline({
       label: solid ? 'sphere-solid' : 'sphere-glow',
@@ -542,10 +540,11 @@ export class Camera {
     // toggle and then corrects itself, which is the worst kind to reproduce.
     const queue = this.device.queue;
     const orbit = this.state.sphere;
-    if (orbit.dots) {
+    const drawDots = orbit.spherical && !this.state.usesTrailMap(frame.particlesOnly);
+    if (drawDots) {
       queue.writeBuffer(this.dotUniforms, 0, orbit.depth.pack(!frame.particlesOnly));
     }
-    if (orbit.dots && orbit.depth.mix.solid) {
+    if (drawDots && orbit.depth.mix.solid) {
       if (!this.depthTarget) {
         this.depthTarget = this.device.createTexture({
           label: 'sphere-depth', size: [frame.windowSize[0], frame.windowSize[1]],
@@ -653,7 +652,7 @@ export class Camera {
     const hdr = this.targets.hdr;
     if (hdr === null) return;
 
-    if (this.state.sphere.dots || frame.particlesOnly || this.state.mode === 'particles') {
+    if (!this.state.usesTrailMap(frame.particlesOnly)) {
       this.renderParticles(encoder, hdr, frame);
     } else {
       this.renderTrail(encoder, hdr, frame);
@@ -717,21 +716,19 @@ export class Camera {
     let pipeline = this.particlePipeline;
     let dotGroup: GPUBindGroup | undefined;
     const orbit = this.state.sphere;
-    if (orbit.dots && this.dotLayout && this.dotGlow && this.dotSolid) {
+    if (orbit.spherical && this.dotLayout && this.dotGlow && this.dotSolid) {
       pipeline = orbit.depth.mix.solid ? this.dotSolid : this.dotGlow;
-      const wrapped = orbit.depth.mix.chart === 0;
-      const groups = wrapped ? this.wrappedDotGroups : this.dotGroups;
-      dotGroup = groups.get(frame.canvas);
+      dotGroup = this.dotGroups.get(frame.canvas);
       if (!dotGroup) {
         dotGroup = this.device.createBindGroup({
           label: 'sphere-depth', layout: this.dotLayout,
           entries: [
             { binding: 0, resource: { buffer: this.dotUniforms } },
             { binding: 1, resource: frame.canvas },
-            { binding: 2, resource: wrapped ? this.torusSampler : this.canvasSampler },
+            { binding: 2, resource: this.canvasSampler },
           ],
         });
-        groups.set(frame.canvas, dotGroup);
+        this.dotGroups.set(frame.canvas, dotGroup);
       }
     }
     const pass = encoder.beginRenderPass({

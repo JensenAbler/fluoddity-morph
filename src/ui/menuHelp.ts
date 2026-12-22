@@ -181,11 +181,9 @@ export const MENU_HELP: Readonly<Record<string, string>> = {
   Trails: TOOL_HELP.trails,
 
   'Sphere View':
-    'Show 2D motion as 3D dots. Drag to orbit, tap to toggle spin and pinch or scroll to zoom. Choose Sphere Depth to shape the cloud. Select Sphere View again to return to flat.',
+    'Particles move, sense and leave trails on the sphere. Drag to turn, tap to toggle spin and pinch or scroll to zoom. Select again for flat physics.',
   'Sphere Depth…':
-    'Choose which particle properties move dots inward and outward. Opens Sphere View with 2D physics.',
-  'Native Sphere':
-    'Run the simulation on a sphere. Motion, sensors and trails follow the curved surface. Drag to turn, tap to toggle spin, pinch or scroll to zoom. Select again to return to flat physics.',
+    'Lift dots above or below the sphere using color, speed and other properties. Movement and sensing stay on the surface.',
   'Torus View':
     'Show the standard simulation on a torus. Left and right meet around the ring, and top and bottom meet around the tube. Saved boundary settings still apply. Drag to turn, tap to toggle spin, pinch or scroll to zoom.',
   'Toggle Trail-Map View':

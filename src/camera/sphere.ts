@@ -1,6 +1,6 @@
 import { SphereDepth } from './depth.ts';
 
-export type Surface = 'sphere' | 'native' | 'torus';
+export type Surface = 'sphere' | 'torus';
 
 /** Session-only surface mode. The flat camera and saved settings stay intact. */
 export class SphereOrbit {
@@ -8,9 +8,8 @@ export class SphereOrbit {
   surface: Surface = 'sphere';
 
   readonly depth = new SphereDepth();
-  get dots(): boolean { return this.enabled && this.surface === 'sphere'; }
-  /** Only the explicitly selected native surface changes the simulation. */
-  get spherical(): boolean { return this.enabled && this.surface === 'native'; }
+  /** Depth changes only how far a dot is drawn along its native surface normal. */
+  get spherical(): boolean { return this.enabled && this.surface === 'sphere'; }
   get toroidal(): boolean { return this.enabled && this.surface === 'torus'; }
 
   toggle(surface: Surface): void {

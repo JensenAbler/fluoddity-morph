@@ -235,7 +235,7 @@ export function packFrameAssemblyUniforms(
   writeView(f32, view);
   // Dots have their own 3D silhouette. Skip the fixed native globe rim in
   // both the display and the recorded frame.
-  if (view.sphere?.dots) f32[7] = 0;
+  if (view.sphere?.spherical && !view.trailMap) f32[7] = 0;
 
   // tone: x bloom_intensity, y brightness, z tonemap_softness, w field_opacity
   const bloomOn = prefs.bloomEnabled && prefs.bloomIntensity > 0.0 && bloomAvailable;

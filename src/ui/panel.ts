@@ -175,7 +175,7 @@ import {
 } from '../recorder/recordingSettings.ts';
 
 export interface PanelOptions {
-  readonly sphere?: import('../camera/sphere.ts').SphereOrbit;
+  readonly cameraState?: import('../camera/cameraState.ts').CameraState;
   readonly bus: CommandBus;
   /** Where to mount the left (Project) panel. Defaults to a fixed container. */
   readonly leftContainer?: HTMLElement;
@@ -900,24 +900,17 @@ export class Panel {
         this.setHidden(!this.hiddenFlag);
       },
       onToggleSurface: (mode) => {
-        const orbit = opts.sphere;
+        const orbit = opts.cameraState?.sphere;
         if (!orbit) return;
         orbit.toggle(mode);
-        const label = orbit.dots ? '3D dots · 2D physics'
-          : orbit.spherical ? 'Native Sphere · Spherical physics' : 'Torus · Standard physics';
+        const label = orbit.spherical ? 'Sphere · Native motion' : 'Torus · Standard physics';
         this.toast.show(orbit.enabled
           ? label + ' · Drag to turn, tap to spin, pinch or scroll to zoom.'
           : 'Flat view restored.');
       },
-      onSphereDepth: () => {
-        const orbit = opts.sphere;
-        if (!orbit) return;
-        if (!orbit.dots) orbit.toggle('sphere');
-        orbit.depth.open = true;
-      },
-      isSphere: () => opts.sphere?.dots ?? false,
-      isNativeSphere: () => opts.sphere?.spherical ?? false,
-      isTorus: () => opts.sphere?.toroidal ?? false,
+      onSphereDepth: () => opts.cameraState?.showSphereDepth(),
+      isSphere: () => opts.cameraState?.sphere.spherical ?? false,
+      isTorus: () => opts.cameraState?.sphere.toroidal ?? false,
       isUiHidden: () => this.hiddenFlag,
       onShowWelcome: () => {
         this.splash.show('welcome');

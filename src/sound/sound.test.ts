@@ -184,15 +184,19 @@ test('places land on screen, and the globe turns them', () => {
   const p = new Float32Array(3);
   projectFlat([0, 0], 1, [1, 1])(1, 0.5, p);
   assert.equal(p[0], 1);
-  for (const chart of [0, 1, 2]) {
-    const front = projectGlobe(0, 0, chart), back = projectGlobe(Math.PI, 0, chart);
-    front(0.5, 0.5, p);
-    assert.ok(p[2]! > 0.99, `chart ${chart} faces us`);
-    back(0.5, 0.5, p);
-    assert.ok(p[2]! < -0.99, `chart ${chart} faces away`);
-    front(0.7, 0.4, p);
-    assert.ok(Math.abs(Math.hypot(...p) - 1) < 1e-3);
-  }
+  const front = projectGlobe(0, 0), back = projectGlobe(Math.PI, 0);
+  front(0.5, 0.5, p);
+  assert.ok(p[2]! > 0.99);
+  back(0.5, 0.5, p);
+  assert.ok(p[2]! < -0.99);
+  front(0, 0, p);
+  assert.ok(p[2]! < -0.99, 'the four chart corners meet at the opposite pole');
+  front(0.7, 0.4, p);
+  assert.ok(Math.abs(Math.hypot(...p) - 1) < 1e-3);
+  front(0, 0.2, p);
+  const across = p.slice();
+  front(0, 0.8, p);
+  assert.ok(Math.hypot(...p.map((v, i) => v - across[i]!)) < 1e-5);
 });
 
 test('the probe reads the buffers the way they are laid out', () => {

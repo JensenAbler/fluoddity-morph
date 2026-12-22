@@ -1,5 +1,5 @@
-import { CHARTS, CURVES, DEPTH_PRESETS, SOURCES, shuffleDepth, validMix, type DepthMix } from '../camera/depth.ts';
-import type { SphereOrbit } from '../camera/sphere.ts';
+import { depthFields, CURVES, DEPTH_PRESETS, SOURCES, shuffleDepth, validMix, type DepthMix } from '../camera/depth.ts';
+import type { CameraState } from '../camera/cameraState.ts';
 import { parseDepthCode, type DepthLog } from '../telemetry/sphereDepth.ts';
 import { depthShareUrl, parseSharedSpeed, shareDepth } from './depthShare.ts';
 import './depthPanel.css';
@@ -10,18 +10,22 @@ function loadMixes(): Saved[] {
   try {
     const list = JSON.parse(localStorage.getItem(STORAGE) ?? '[]');
     if (Array.isArray(list)) {
-      return list.filter(m => m && typeof m.name === 'string' && validMix(m.mix));
+      return list.filter(m => m && typeof m.name === 'string' && validMix(m.mix))
+        .map(m => ({ name: m.name, mix: depthFields(m.mix) }));
     }
   } catch { /* Storage is optional. */ }
   return [];
 }
 
 /** Bound once alongside orbit gestures. Never writes a save or a simulation preset. */
-export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
+export function bindDepth(params: URLSearchParams, player: {
+  readonly cameraState: CameraState;
+  readonly showingTrailMap: boolean;
   readonly depthLog: DepthLog;
   readonly preferences: { readonly physicsSteps: number };
   applyReplaySpeed(steps: number): void;
 }): () => void {
+  const orbit = player.cameraState.sphere;
   const log = player.depthLog;
   const depth = orbit.depth;
   const saved = loadMixes();
@@ -31,8 +35,8 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
   let message = '';
   if (requested) {
     depth.apply(requested.mix);
-    if (orbit.dots) log.record('preset', undefined, requested.id);
-  } else if (orbit.dots && id === 'latest') {
+    if (orbit.spherical) log.record('preset', undefined, requested.id);
+  } else if (orbit.spherical && id === 'latest') {
     // Explicit return link for mixes saved before depth logging existed.
     const last = saved.at(-1);
     if (last) {
@@ -43,7 +47,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
       message = 'No saved mix here. Open this link in the browser you saved it in.';
       log.record('missing');
     }
-  } else if (orbit.dots && replay) {
+  } else if (orbit.spherical && replay) {
     depth.apply(replay.mix);
     depth.bypass = replay.bypass;
     const speed = parseSharedSpeed(params.get('speed'));
@@ -51,7 +55,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
     log.record('replay');
   }
   if (params.has('nopanel')) return () => {};
-  depth.open = orbit.dots && params.has('ui') && params.has('depth');
+  depth.open = orbit.spherical && params.has('ui') && params.has('depth');
   const host = document.createElement('aside');
   host.id = 'sphere-depth';
   host.hidden = true;
@@ -92,7 +96,6 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
         <label>Response<select data-source="curve"></select></label>
         <label>Gain<input type="range" data-slider="gain" min="0.1" max="6" step="0.1"><output data-value="gain"></output></label>
         <label><span data-angle>Angle</span><input type="range" data-slider="angle" min="0" max="360"><output data-value="angle"></output></label>
-        <label>Projection<select data-source="chart"></select></label>
         <label>Dot size<input type="range" data-slider="size" min="0.4" max="3" step="0.05"><output data-value="size"></output></label>
         <label>Perspective<input type="range" data-slider="perspective" min="0" max="0.42" step="0.01"><output data-value="perspective"></output></label>
         <label>Overlap<select data-source="solid"><option value="0">Glow through</option><option value="1">Nearest dot</option></select></label>
@@ -130,7 +133,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
     for (const p of DEPTH_PRESETS) presets.add(new Option(p.label, p.id));
   };
   rebuild();
-  const options = { a: SOURCES.map(s => s[0]), b: SOURCES.map(s => s[0]), curve: CURVES, chart: CHARTS };
+  const options = { a: SOURCES.map(s => s[0]), b: SOURCES.map(s => s[0]), curve: CURVES };
   const selects = host.querySelectorAll<HTMLSelectElement>('[data-source]');
   const sliders = host.querySelectorAll<HTMLInputElement>('[data-slider]');
   type Slider = 'amount' | 'second' | 'angle' | 'gain' | 'size' | 'perspective';
@@ -257,7 +260,7 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
       persist(saved.filter((_, i) => i !== idx));
     }
   };
-  toggle.onclick = () => { depth.open = true; refresh(); };
+  toggle.onclick = () => { player.cameraState.showSphereDepth(); refresh(); };
   find('[data-close]').onclick = () => { depth.open = false; refresh(); };
   host.addEventListener('keydown', e => {
     e.stopPropagation();
@@ -265,12 +268,13 @@ export function bindDepth(orbit: SphereOrbit, params: URLSearchParams, player: {
   });
   // The immersive stylesheet hides the panel with all other controls.
   function refresh(): void {
-    if (host.hidden === orbit.dots) host.hidden = !orbit.dots;
-    if (orbit.dots && depth.open) {
+    if (orbit.spherical && player.showingTrailMap) depth.open = false;
+    if (host.hidden === orbit.spherical) host.hidden = !orbit.spherical;
+    if (orbit.spherical && depth.open) {
       const label = player.preferences.physicsSteps + '×';
       if (rate.textContent !== label) rate.textContent = label;
     }
-    if (orbit.dots && controls.hidden === depth.open) {
+    if (orbit.spherical && controls.hidden === depth.open) {
       controls.hidden = !depth.open;
       toggle.hidden = depth.open;
       toggle.setAttribute('aria-expanded', String(depth.open));

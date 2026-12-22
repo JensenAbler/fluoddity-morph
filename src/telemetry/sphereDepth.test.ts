@@ -49,7 +49,7 @@ test('log every shuffle, commit one slider change, preserve the values at captur
   log.endSlide();
   orbit.depth.bypass = true;
   log.record('compare');
-  orbit.toggle('native');
+  orbit.toggle('sphere');
   log.observe();
   assert.deepEqual(rows.map(r => r.action), ['enter','shuffle','shuffle','edit','compare','leave']);
   assert.ok(rows[1]!.immediate && rows[2]!.immediate);
@@ -58,7 +58,8 @@ test('log every shuffle, commit one slider change, preserve the values at captur
   assert.equal(rows[3]!.view.depth!.mix.amount,34);
   assert.equal(rows[3]!.view.depth!.bypass,false);
   assert.equal(rows[4]!.view.depth!.bypass,true);
-  assert.equal(rows[5]!.view.surface,'native');
+  assert.equal(rows[4]!.view.depth!.projection,'Native sphere');
+  assert.equal(rows[5]!.view.surface,'flat');
   assert.equal(rows[5]!.view.depth,undefined);
 });
 

@@ -10,56 +10,52 @@ ${surface}
 ${src.slice(src.indexOf('const DOT_TAU'), src.indexOf('fn dot_unit'))}
 ${src.slice(src.indexOf('fn shape_depth'), src.indexOf('fn relief'))}
 @group(0) @binding(0) var<storage, read_write> output: array<vec4f>;
-// Check an oblique approach on each side using second-order one-sided
-// differences. A position-only check misses a kink at exactly the join.
-fn tangent_test(center: vec2f, d: vec2f) -> vec2f {
-    let p = dot_normal(fract(center), 0);
-    let a = 3.0*p - 4.0*dot_normal(fract(center-d),0) + dot_normal(fract(center-2.0*d),0);
-    let b = -3.0*p + 4.0*dot_normal(fract(center+d),0) - dot_normal(fract(center+2.0*d),0);
-    let scale = max(length(a), length(b));
-    // The four isolated zeros of the derivative have no heading.
-    if (scale < 0.002) { return vec2f(0.0); }
-    return vec2f(abs(length(a)-length(b))/scale,
-                 length(cross(a,b)) / (length(a)*length(b)) + select(1.0,0.0,dot(a,b)>0.0));
-}
-fn radius_signals(uv: vec2f) -> vec4f {
-    let p = 2.0 * uv - 1.0;
-    return vec4f(wrapped_direction(p), wrapped_distance(p),
-      wrapped_band(p.x, DOT_TAU*1.3, 0.42) * wrapped_band(p.y, DOT_TAU*2.6, 1.04));
+// Each outer edge folds back onto itself. Sample both sides of the same
+// physical location, then move a particle and transport its heading across it.
+fn check_cut(edge: vec2f, other: vec2f) -> vec4f {
+    let p = sphere_decode(edge);
+    let q = sphere_decode(other);
+    let v = normalize(vec2f(0.78, 0.53));
+    let before = sphere_step(p, -v * 0.002);
+    let after = sphere_step(p, v * 0.002);
+    let vel = sphere_transport(p, before, v);
+    let origin = sphere_decode(sphere_uv(before));
+    let next = sphere_step(origin, vel * 0.004);
+    let dest = sphere_decode(sphere_uv(next));
+    let moved = sphere_carry(origin, next, vel * 0.004, vel);
+    let expected = sphere_transport(p, after, v);
+    var pattern = 0.0;
+    var motion = 0.0;
+    for (var i = 3; i <= 25; i++) {
+        let a = sphere_pattern(i, p, 8.1, 0.42);
+        let b = sphere_pattern(i, q, 8.1, 0.42);
+        pattern = max(pattern, abs(a-b));
+        let c = sphere_motion(i, dest, moved, 0.42);
+        let d = sphere_motion(i, after, expected, 0.42);
+        motion = max(motion, abs(c-d));
+    }
+    return vec4f(distance(p,q), distance(dest,after), pattern, motion);
 }
 @compute @workgroup_size(32)
 fn check(@builtin(global_invocation_id) gid: vec3u) {
     let i = gid.x;
-    let t = f32(i) / 255.0;
-    let a = dot_normal(vec2f(0.0, t), 0);
-    let b = dot_normal(vec2f(1.0, t), 0);
-    let c = dot_normal(vec2f(t, 0.0), 0);
-    let d = dot_normal(vec2f(t, 1.0), 0);
-    let n = dot_normal(vec2f(t, fract(t * 13.0)), i32(i % 3u));
-    output[5u*i] = vec4f(distance(a,b), distance(c,d), length(n),
-                          shape_depth(t * 4.0 - 2.0, i32(i % 7u)));
+    let t = (f32(i) + 0.5) / 256.0;
+    let s = f32(i % 2u);
+    let n = sphere_decode(vec2f(t, fract(t * 13.0)));
+    output[5u*i] = vec4f(distance(n,sphere_decode(sphere_uv(n))), length(n),
+                          shape_depth(t * 4.0 - 2.0, i32(i % 7u)), sphere_pattern(25,vec3f(0,0,-1),1,0));
     let phase = 30.0 / 360.0;
     output[5u*i+1u] = vec4f(hue_peak(vec3f(1,0.5,0), phase, 1),
                             hue_peak(vec3f(0,0.5,1), phase, 1),
                             hue_peak(vec3f(0.5), phase, 1),
                             hue_peak(vec3f(1,0,0.0001), phase, 1) - hue_peak(vec3f(1,0.0001,0), phase, 1));
-    let d0 = vec2f(0.001953125, (fract(13.0*t)-0.5)*0.003);
-    let v = tangent_test(vec2f(0.0,t), d0);
-    let h = tangent_test(vec2f(t,0.0), d0.yx);
-    output[5u*i+2u] = vec4f(v,h);
-    let f1 = tangent_test(vec2f(0.5*t, 0.5-0.5*t), d0);
-    let f2 = tangent_test(vec2f(0.5+0.5*t, 0.5*t), d0.yx);
-    let f3 = tangent_test(vec2f(t,t), d0);
-    let f4 = tangent_test(vec2f(0.25,t), d0);
-    output[5u*i+3u] = vec4f(max(f1,f2),max(f3,f4));
-    let x = vec2f(0.0, t);
-    let y = vec2f(t, 0.0);
-    let a0 = radius_signals(x)-radius_signals(vec2f(1,t));
-    let b0 = radius_signals(y)-radius_signals(vec2f(t,1));
-    let step = d0 * 0.125;
-    let a1 = radius_signals(fract(x-step)) + radius_signals(fract(x+step)) - 2.0*radius_signals(x);
-    let b1 = radius_signals(fract(y-step.yx)) + radius_signals(fract(y+step.yx)) - 2.0*radius_signals(y);
-    output[5u*i+4u] = vec4f(length(a0),length(b0),length(a1),length(b1));
+    output[5u*i+2u] = check_cut(vec2f(s,t),vec2f(s,1.0-t));
+    output[5u*i+3u] = check_cut(vec2f(t,s),vec2f(1.0-t,s));
+    let equator = vec3f(1,0,0);
+    output[5u*i+4u] = vec4f(sphere_motion(6,equator,vec2f(1,0),0),
+                             sphere_motion(7,equator,vec2f(0,1),0),
+                             sphere_pattern(11,vec3f(0,0,1),1,0),
+                             sphere_pattern(11,vec3f(0,0,-1),1,0));
 }`;
 const { chromium } = await import(process.env.PW_MODULE || 'playwright');
 const browser = await chromium.launch({
@@ -90,22 +86,18 @@ try {
     await dest.mapAsync(GPUMapMode.READ);
     return Array.from(new Float32Array(dest.getMappedRange()));
   }, shader);
-  let angle = 0, speed = 0, fold = 0, band = 0;
+  const maxima = [0, 0, 0, 0];
   for (let i = 0; i < data.length; i += 20) {
-    const [x,y,r,curve,warm,cool,gray,red] = data.slice(i,i+8);
-    assert.ok(x < 1e-5 && y < 1e-5, 'wrapped seams ' + [i/20,x,y]);
-    assert.ok(Math.abs(r-1) < 1e-5 && Math.abs(curve) <= 1.00001);
+    const [error,r,curve,pole,warm,cool,gray,red] = data.slice(i,i+8);
+    assert.ok(error < 1e-5 && Math.abs(r-1) < 1e-5 && Math.abs(curve) <= 1.00001 && pole === 0);
     assert.ok(warm > 0.999 && cool < -0.999 && gray === 0 && Math.abs(red) < 0.001);
-    const [dv,av,dh,ah,s1,a1,s2,a2,rx,ry,kx,ky] = data.slice(i+8,i+20);
-    speed = Math.max(speed,dv,dh);
-    angle = Math.max(angle,av,ah);
-    fold = Math.max(fold,s1,a1,s2,a2);
-    assert.ok(rx < 1e-5 && ry < 1e-5, 'radius mismatch at '+i/20);
-    band = Math.max(band,kx,ky);
+    for (let k = 0; k < 4; k++) {
+      maxima[k] = Math.max(maxima[k],data[i+8+k],data[i+12+k]);
+    }
+    assert.deepEqual(data.slice(i+16,i+20),[1,1,-1,1]);
   }
-  console.log({maxSeamDegrees: Math.asin(angle)*180/Math.PI, speed, fold, band});
-  assert.ok(angle < 0.002 && speed < 0.002, 'heading or speed kink at wrap');
-  assert.ok(fold < 0.01, 'heading or speed kink at former fold');
-  assert.ok(band < 0.001, 'radial signal kink');
-  console.log('PASS 512 wrapped crossings, 1024 internal crossings, relief, unit normals, curves and hue');
+  console.log('Largest errors in paired edges, position, patterns and heading', maxima);
+  assert.ok(maxima[0] < 1e-5 && maxima[1] < 2e-5, 'native sphere crossing');
+  assert.ok(maxima[2] < 1e-4 && maxima[3] < 1e-4, 'depth follows the sphere across cuts');
+  console.log('PASS 512 native edge crossings, transported headings, patterns, poles, hue and curves');
 } finally { await browser.close(); }
