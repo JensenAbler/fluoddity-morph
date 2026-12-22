@@ -108,7 +108,7 @@ test('two brains given the same senses do not sound alike', () => {
   assert.ok(Math.abs(dot / Math.sqrt(aa * bb)) < 0.98);
 });
 
-test('SynthEvolve draws the 5:4 flower through the neural net, with no independent tone', () => {
+test('SynthEvolve also draws its 5:4 flower through the neural voices', () => {
   // 0.7 selects the flower. At rest the other half of the path is the ellipse.
   const synth = new SynthEvolve(() => 0.7);
   synth.advance(0, 0, 0, 0);
@@ -271,6 +271,42 @@ async function synth(): Promise<Synth> {
   await import(new URL(`./processor.js?${roll()}`, import.meta.url).href);
   return new made!();
 }
+
+test('SynthEvolve leads both ears during bursts and stays phase locked across arrivals', async () => {
+  const machine = await synth();
+  const scene = new Scene(dice(59));
+  const flower = new SynthEvolve(() => 0.7);
+  flower.advance(0, 0, 0, 0);
+  // Hold the standalone 5:4 shape still while the background changes.
+  const lead = flower.lead(1, 0, 1);
+  assert.equal(lead.hz, 110);
+  const left = new Float32Array(128), right = new Float32Array(128);
+  const tones = [5 * lead.hz, 4 * lead.hz];
+  const re = [0, 0], im = [0, 0], power = [0, 0];
+  for (let block = 0; block < 3 * 375; block++) {
+    if (block % 19 === 0) {
+      const m = scene.hear(reading(block % 2 ? 3.5 : 0.5, 0.004), look, block / 375, 0.05);
+      m.modulation.fill(0);
+      machine.port.onmessage({ data: { ...m, lead } });
+    }
+    if (block === 850) machine.port.onmessage({ data: { hits: scene.arrived(2.3) } });
+    machine.process(null, [[left, right]]);
+    if (block < 750) continue;
+    for (let ear = 0; ear < 2; ear++) {
+      const channel = ear === 0 ? left : right;
+      for (let k = 0; k < 128; k++) {
+        const angle = 2 * Math.PI * tones[ear]! * (block * 128 + k) / 48000;
+        re[ear]! += channel[k]! * Math.cos(angle);
+        im[ear]! += channel[k]! * Math.sin(angle);
+        power[ear]! += channel[k]! ** 2;
+      }
+    }
+  }
+  for (let ear = 0; ear < 2; ear++) {
+    const fraction = 2 * (re[ear]! ** 2 + im[ear]! ** 2) / (48000 * power[ear]!);
+    assert.ok(fraction > 0.8, `ear ${ear}: lead tone holds ${fraction} of output power`);
+  }
+});
 
 /** Play `seconds` of one repeated reading and return the last `keep` seconds, left ear. */
 async function play(make: () => Float32Array, seconds: number, keep: number): Promise<Float32Array> {

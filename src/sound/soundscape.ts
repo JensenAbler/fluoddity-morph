@@ -178,7 +178,7 @@ export class Soundscape {
       const dt = this.heardAt > 0 ? Math.min(0.5, at - this.heardAt) : 0.05;
       this.heardAt = at;
       const sound = this.scene.hear(reading, look, at, dt);
-      this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer]);
+      this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
     });
   }
 }

@@ -2,9 +2,9 @@
  * SynthEvolve, played by the moving field. Adapted from Jensen's
  * synth-evolve-src/client/src/lib/{grammar,evolution,audio-engine}.ts.
  *
- * X and Y move through the two measured directions of a creature's senses.
- * Only the creature's response becomes sound. Nothing here runs on the audio
- * thread or changes the physics.
+ * The same evolving shape plays the stereo oscillator pair and traces the
+ * two measured directions of a creature's senses. The creature's response
+ * in turn shapes the sound of the pair.
  */
 
 export const STEPS = 128;
@@ -17,6 +17,7 @@ const smooth = (t: number): number => t * t * (3 - 2 * t);
 // Y is the cosine axis so a circle follows Fluoddity's original ellipse.
 function shape(x: number, y: number, phase: number) {
   return {
+    x, y, phase,
     u: Float32Array.from({ length: STEPS }, (_, k) => Math.sin(TAU * (y * k / STEPS + phase))),
     v: Float32Array.from({ length: STEPS }, (_, k) => Math.sin(TAU * x * k / STEPS)),
   };
@@ -27,6 +28,37 @@ const shapes = [
   circle, shape(1, 2, 0), shape(2, 1, 0), shape(3, 2, 0.125),
   shape(3, 4, 0.125), shape(5, 4, 0.125), shape(5, 3, 0.125), shape(1, 1, 0),
 ];
+
+/** One period of X on the left and Y on the right, followed at the same
+ * phase in the worklet. The root and cutoff have their own smooth glides. */
+export interface Lead {
+  wave: Float32Array;
+  hz: number;
+  cutoff: number;
+  level: number;
+}
+
+const PERIOD = 256;
+
+// SynthEvolve's PeriodicWave convention uses cos(h*t - phase). Interpolate
+// both the amplitude and phase of each harmonic, including missing slots.
+// Each axis is normalised independently as it is in createPeriodicWave.
+function axis(out: Float32Array, at: number, a: number, b: number, phaseA: number,
+  phaseB: number, blend: number, rolloff: number): void {
+  const angleA = TAU * mix(phaseA, a === b ? phaseB : 0, blend);
+  const angleB = TAU * mix(a === b ? phaseA : 0, phaseB, blend);
+  const gainA = (1 - blend) * Math.exp(-rolloff * a);
+  const gainB = blend * Math.exp(-rolloff * b);
+  let peak = 0;
+  for (let i = 0; i < PERIOD; i++) {
+    const t = TAU * i / PERIOD;
+    const value = gainA * Math.cos(a * t - angleA) + gainB * Math.cos(b * t - angleB);
+    out[at + i] = value;
+    peak = Math.max(peak, Math.abs(value));
+  }
+  const gain = 1 / Math.max(peak, 0.01);
+  for (let i = 0; i < PERIOD; i++) out[at + i]! *= gain;
+}
 
 export interface Timbre {
   u: Float32Array;
@@ -88,6 +120,7 @@ export class SynthEvolve {
   private momentum = 0;
   private activity = 0;
   private root = 110;
+  private morph = 0;
   readonly timbre: Timbre = {
     u: new Float32Array(STEPS), v: new Float32Array(STEPS), cutoff: 0, rolloff: 0,
   };
@@ -102,7 +135,10 @@ export class SynthEvolve {
     const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
     this.shape = new Layer<Shape>((previous) => {
       const path = pick(shapes.filter(s => s !== previous?.path));
-      const [lo, hi] = pick(registers);
+      // Enter at SynthEvolve's 110 Hz drone. Avoid consecutive stretches
+      // pinned in the same register, especially near the treble ceiling.
+      if (!previous) return { path, root: 110 };
+      const [lo, hi] = pick(registers.filter(([min, max]) => previous.root < min || previous.root >= max));
       return { path, root: between(lo, hi) };
     }, () => between(60, 90));
     this.colour = new Layer(() => {
@@ -136,6 +172,7 @@ export class SynthEvolve {
     // nonlinear neurons, never crossfade recordings of two instruments.
     const s = this.shape;
     const t = s.advance(elapsed * (1 + 7 * this.activity));
+    this.morph = t;
     const depth = 0.5 + 0.31 * this.activity;
     this.root = mix(s.from.root, s.to.root, t);
     for (let k = 0; k < STEPS; k++) {
@@ -159,6 +196,23 @@ export class SynthEvolve {
 
     this.blend = this.phrase.advance(elapsed);
     this.beat = (this.beat + dt * active * (0.12 + 0.32 * this.activity)) % 1;
+  }
+
+  /** The field plays the same pair of oscillators as standalone SynthEvolve.
+   * Its steering bends the common root and neural activity opens the filter.
+   * A soft ceiling on the highest register keeps even the fifth partial warm. */
+  lead(motion: number, bend: number, response: number): Lead {
+    const a = this.shape.from.path, b = this.shape.to.path;
+    const wave = new Float32Array(PERIOD * 2);
+    axis(wave, 0, a.x, b.x, 0, 0, this.morph, this.timbre.rolloff);
+    axis(wave, PERIOD, a.y, b.y, a.phase, b.phase, this.morph, this.timbre.rolloff);
+    const base = this.root * 2 ** (bend / 12);
+    const hz = base <= 270 ? base : 270 + 90 * (1 - Math.exp(-(base - 270) / 90));
+    return {
+      wave, hz,
+      cutoff: this.timbre.cutoff * (0.85 + 0.65 * response),
+      level: Math.sqrt(unit(motion + 0.35 * response)),
+    };
   }
 
   // Compress SynthEvolve's 40–500 Hz root range into the low register of

@@ -7,9 +7,9 @@
  * two messages is interpolated here, so a dropped reading or a slow frame is
  * never audible.
  *
- * Signal path: voices, bands, stripes, grains and hits each write a dry pair and
- * a send pair. The send goes through an eight-line reverb. The mix loses its
- * harsh top, meets a slow leveller, and leaves through a soft limiter.
+ * Signal path: SynthEvolve's stereo Fourier pair carries the melody. The
+ * neural voices, colour textures and stripes share its room and play behind
+ * it. Events shape the sustained tone without triggering one-shot sounds.
  *
  * WHAT KEEPS IT KIND TO EARS. The first soundtrack for this piece had steady
  * tones between 3 and 5 kHz, and Jensen heard fingernails on a chalkboard. So
@@ -23,8 +23,7 @@ const VOICES = 8;
 const WAVE = 256;
 const LINE = 192;
 const BANDS = 9;
-const GRAINS = 40;
-const HITS = 6;
+const BACKGROUND = 0.15;
 const BODY_MODES = [1, 1.605, 2.158, 2.712, 3.502];
 const TAU = 2 * Math.PI;
 
@@ -299,13 +298,14 @@ class Soundscape extends AudioWorkletProcessor {
     this.stripe = new Float32Array(2 * LINE); this.stripeTo = new Float32Array(2 * LINE); this.head = new Float32Array(2);
     this.lap = new Float32Array(2).fill(4); this.lapTo = new Float32Array(2).fill(4); this.scanL = new Float32Array(2); this.scanTo = new Float32Array(2);
     this.sf = [new Filter(), new Filter(), new Filter(), new Filter()]; this.sg = new Float32Array(2);
-    // grains: kind, age, length, hz, bend, gainL, gainR, send
-    this.g = Array.from({ length: GRAINS }, () => ({ on: false, wait: 0, kind: 0, n: 0, len: 0, p: 0, f: 0, bend: 0, l: 0, r: 0, s: 0, a: 0 }));
-    this.gi = 0;
-    // hits
-    this.h = Array.from({ length: HITS }, () => ({ on: false, kind: 0, t: 0, hz: 0, a: 0, l: 0.7, r: 0.7, p: 0, q: 0, f: new Filter(), f2: new Filter() }));
-    this.hi = 0;
-    this.hush = 0;
+    // A single phase keeps the X and Y harmonics locked through every morph.
+    this.leadPhase = 0; this.leadHz = 0; this.leadTo = 0;
+    this.leadGain = 0; this.leadLevel = 0;
+    this.leadOld = new Float32Array(2 * WAVE);
+    this.leadNew = new Float32Array(2 * WAVE);
+    this.leadFade = 1; this.cutoff = 1000; this.cutoffTo = 1000;
+    this.leadL = new Filter(); this.leadR = new Filter();
+    this.swell = 0; this.impulse = 0;
     // body: the first modes of a hollow sphere, the shape he put it on
     this.bodyHz = 58; this.bodyTo = 58;
     this.body = BODY_MODES.map(() => [new Filter(), new Filter()]);
@@ -319,8 +319,18 @@ class Soundscape extends AudioWorkletProcessor {
 
   take(m) {
     if (m.on !== undefined) { this.on = m.on ? 1 : 0; return; }
-    if (m.hits !== undefined) { this.strike(m.hits); return; }
+    if (m.hits !== undefined) { this.articulate(m.hits); return; }
     this.age = 0;
+    const lead = m.lead;
+    if (!this.leadHz) this.leadHz = lead.hz;
+    this.leadTo = lead.hz;
+    this.cutoffTo = lead.cutoff;
+    this.leadLevel = lead.level;
+    for (let i = 0; i < 2 * WAVE; i++) {
+      this.leadOld[i] += (this.leadNew[i] - this.leadOld[i]) * this.leadFade;
+      this.leadNew[i] = lead.wave[i];
+    }
+    this.leadFade = 0;
     this.modTo.set(m.modulation);
     this.bodyTo = m.bodyHz;
     for (let v = 0; v < VOICES; v++) {
@@ -337,35 +347,13 @@ class Soundscape extends AudioWorkletProcessor {
     this.stripeTo.set(m.stripes);
     for (let s = 0; s < 2; s++) { this.scanTo[s] = m.scan[s * 3]; if (m.scan[s * 3 + 1] > 0) this.lapTo[s] = m.scan[s * 3 + 1]; }
     this.motionTo = m.motion; this.coldTo = m.cold;
-    const count = m.grains.length / 4;
-    for (let k = 0; k < count; k++) this.grain(m.grains[k * 4], m.grains[k * 4 + 1], m.grains[k * 4 + 2], m.grains[k * 4 + 3], chance() * 0.045);
-    this.strike(m.events);
+    this.articulate(m.events);
   }
 
-  /** One particle's burst. Embers tick, green chirps, glass and ice ring, magenta buzzes. */
-  grain(band, hz, a, pan, wait) {
-    const g = this.g[this.gi]; this.gi = (this.gi + 1) % GRAINS;
-    g.on = true; g.wait = (wait * sampleRate) | 0; g.n = 0; g.p = 0; g.bend = 0;
-    let len; let up;
-    if (band <= 2) { g.kind = 0; len = 0.006 + 0.022 * chance(); up = [1, 2, 2, 4][(chance() * 4) | 0]; a *= 1.5; }
-    else if (band === 3) { g.kind = 1; len = 0.014 + 0.03 * chance(); up = [1, 2, 2][(chance() * 3) | 0]; g.bend = noise() * 0.5; a *= 0.62; }
-    else if (band <= 6) { g.kind = 2; len = 0.10 + 0.3 * chance(); up = [0.5, 1, 1, 2][(chance() * 4) | 0]; a *= 0.45; }
-    else if (band === 7) { g.kind = 3; len = 0.06 + 0.12 * chance(); up = [0.5, 1, 2][(chance() * 3) | 0]; a *= 0.7; }
-    else { g.kind = 4; len = 0.02 + 0.07 * chance(); up = [0.5, 1][(chance() * 2) | 0]; a *= 1; }
-    // Keep the 2.6 kHz promise above: a ringing grain's overtone counts too.
-    const top = g.kind === 2 ? 1120 : 2600;
-    while (hz * up > top) up /= 2;
-    g.len = (len * sampleRate) | 0; g.f = (hz * up) / sampleRate;
-    const th = (pan * 0.9 + 1) * Math.PI / 4; g.a = a * 0.16; g.l = Math.cos(th); g.r = Math.sin(th); g.s = band <= 2 ? 0.15 : band === 3 ? 0.35 : 0.8;
-  }
-
-  strike(events) {
-    for (let k = 0; k + 3 < events.length; k += 4) {
-      const h = this.h[this.hi]; this.hi = (this.hi + 1) % HITS;
-      h.on = true; h.kind = events[k]; h.hz = events[k + 1]; h.a = events[k + 2]; h.t = 0; h.p = 0; h.q = 0;
-      const th = (events[k + 3] * 0.8 + 1) * Math.PI / 4; h.l = Math.cos(th); h.r = Math.sin(th);
-      if (h.kind === 2) for (let j = 0; j < 14; j++) this.grain(5, h.hz * (1 + 1.6 * chance()), 0.5 + 0.5 * chance(), noise() * 0.8, 0.9 * chance() * chance());
-      if (h.kind === 1 || h.kind === 3 || h.kind === 4) this.hush = Math.max(this.hush, 0.55 * h.a);
+  // Many firings at once open one envelope. No retrigger or voice stealing.
+  articulate(events) {
+    for (let k = 2; k < events.length; k += 4) {
+      this.impulse = Math.max(this.impulse, events[k]);
     }
   }
 
@@ -400,9 +388,20 @@ class Soundscape extends AudioWorkletProcessor {
       this.body[k][1].set(hz * 1.004, 9 + 2 * k);
     }
     this.stirTo = this.stir.next(dt) * Math.sqrt(58 / this.bodyHz);
-    this.hush *= Math.exp(-dt / 0.5);
+    this.swell += (this.impulse - this.swell) * (1 - Math.exp(-dt / 0.18));
+    this.impulse *= Math.exp(-dt / 1.3);
+    const glide = 1 - Math.exp(-dt / 0.1);
+    this.leadHz += (this.leadTo - this.leadHz) * glide;
+    this.cutoff += (this.cutoffTo - this.cutoff) * glide;
+    // Leave the two shape-defining partials audible even for a dark patch.
+    const cutoff = Math.max(this.leadHz * 4.5, this.cutoff * (1 + this.swell));
+    this.leadL.set(cutoff, 1); this.leadR.set(cutoff, 1);
+    const pulse = sine(this.modPhase);
+    const step = this.leadHz * (1 + this.mod[2] * pulse) / sampleRate;
+    const gain = heard * this.leadLevel * 0.155 * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
+    const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
-    const room = this.room; const bed = 1 - this.hush;
+    const room = this.room;
 
     for (let n = 0; n < N; n++) {
       let l = 0, r = 0, sl = 0, sr = 0, kl = 0, kr = 0;
@@ -429,7 +428,8 @@ class Soundscape extends AudioWorkletProcessor {
       // --- bands
       for (let b = 0; b < BANDS; b++) {
         const a = this.bl[b]; if (a <= 0.004) continue;
-        const x = this.tex[b][0].run() * a * FADER[b]; const y = this.tex[b][1].run() * a * FADER[b];
+        const level = a * FADER[b] * (b >= 1 && b <= 4 ? 0.2 : 1);
+        const x = this.tex[b][0].run() * level; const y = this.tex[b][1].run() * level;
         const p0 = Math.max(-1, this.bp[b] - this.bw[b]) * 0.5 + 0.5; const p1 = Math.min(1, this.bp[b] + this.bw[b]) * 0.5 + 0.5;
         const xl = x * (1 - p0) + y * (1 - p1); const xr = x * p0 + y * p1;
         if (b < 2) { kl += xl; kr += xr; } else { l += xl; r += xr; }
@@ -452,21 +452,6 @@ class Soundscape extends AudioWorkletProcessor {
         kl += y * (1 - pan) * 1.4; kr += y * pan * 1.4; sl += y * 0.25; sr += y * 0.25;
       }
 
-      // --- grains
-      for (let k = 0; k < GRAINS; k++) {
-        const g = this.g[k]; if (!g.on) continue;
-        if (g.wait > 0) { g.wait--; continue; }
-        const x = g.n / g.len; g.n++; if (g.n >= g.len) g.on = false;
-        g.p += g.f * (1 + g.bend * x);
-        const t = g.n / sampleRate; let y;
-        if (g.kind === 0) y = sine(g.p) * Math.exp(-t * 210) + noise() * 0.45 * Math.exp(-t * 700);
-        else if (g.kind === 1) y = sine(g.p) * sine(x * 0.5);
-        else if (g.kind === 2) y = (sine(g.p) + 0.14 * sine(g.p * 2.32)) * Math.min(1, t * 700) * Math.exp(-t * 15) * (1 - x);
-        else if (g.kind === 3) y = sine(g.p) * x * x * Math.min(1, (1 - x) * 12) * (0.65 + 0.35 * sine(t * 61));
-        else y = (sine(g.p) + sine(g.p * 1.648)) * 0.6 * Math.min(1, t * 1500) * Math.exp(-t * 48) * (1 - x);
-        y *= g.a; l += y * g.l; r += y * g.r; sl += y * g.l * g.s; sr += y * g.r * g.s;
-      }
-
       // --- the hollow body, stirred by motion
       if ((n & 15) === 0) this.stirNow += (this.stirTo - this.stirNow) * 0.02;
       const stir = (noise()) * this.stirNow * (0.008 + 0.64 * this.motion); let ml = 0, mr = 0;
@@ -479,40 +464,29 @@ class Soundscape extends AudioWorkletProcessor {
       }
       l += ml * 4; r += mr * 4;
 
-      l *= bed; r *= bed; sl *= bed; sr *= bed;
+      // The same evolving shape heard directly, X left and Y right. Glide
+      // between tables at the current phase, even across a creature arrival.
+      this.leadPhase = (this.leadPhase + step) % 1;
+      const pos = this.leadPhase * WAVE;
+      const i = pos | 0, j = (i + 1) % WAVE, frac = pos - i;
+      const old = this.leadOld, next = this.leadNew;
+      this.leadFade = Math.min(1, this.leadFade + 1 / (0.08 * sampleRate));
+      const fade = this.leadFade;
+      const ox = old[i] + (old[j] - old[i]) * frac;
+      const nx = next[i] + (next[j] - next[i]) * frac;
+      const oy = old[WAVE + i] + (old[WAVE + j] - old[WAVE + i]) * frac;
+      const ny = next[WAVE + i] + (next[WAVE + j] - next[WAVE + i]) * frac;
+      this.leadL.run(ox + (nx - ox) * fade);
+      this.leadR.run(oy + (ny - oy) * fade);
+      this.leadGain += gainStep;
+      const x = this.leadL.low * this.leadGain, y = this.leadR.low * this.leadGain;
 
-      // --- hits
-      for (let k = 0; k < HITS; k++) {
-        const h = this.h[k]; if (!h.on) continue;
-        const t = h.t; h.t += 1 / sampleRate; let y = 0; let send = 0.4;
-        const tick = (((t * sampleRate) | 0) & 31) === 0;
-        if (h.kind === 0) { // a hue takes over: its own frequency, at three octaves
-          const e = t < 0.5 ? t * 2 : Math.exp(-(t - 0.5) * 2.2); const f = h.hz / sampleRate; h.p += f;
-          if (tick) h.f.set(h.hz * 1.5, 5); h.f.run(noise());
-          y = (sine(h.p * 0.5) * 0.5 + sine(h.p) * 0.4 + sine(h.p * 2.003) * 0.12 + h.f.band * 0.5) * e * e * 0.18; send = 1.2; if (t > 3) h.on = false;
-        } else if (h.kind === 1) { // ignition: a flame front opening, then lapping
-          const e = Math.min(1, t / 0.16) * Math.exp(-Math.max(0, t - 0.16) * 1.5);
-          if (tick) { const c = t < 0.2 ? 90 * 26 ** (t / 0.2) : 160 + 2200 * Math.exp(-(t - 0.2) * 3); h.f.set(c, 0.7); h.f2.set(c * 2, 0.8); }
-          const w = noise(); h.f.run(w); h.f2.run(w); h.p += (44 + 60 * Math.exp(-t * 18)) / sampleRate;
-          y = Math.tanh((h.f.low * 2.2 + h.f2.band * 0.35) * e * 1.4) * 0.46 + sine(h.p) * Math.exp(-t * 4.5) * Math.min(1, t * 200) * 0.42; if (t > 4) h.on = false;
-        } else if (h.kind === 2) { // freeze: air drawn off; the ice is in the grains
-          const e = Math.min(1, t / 0.35) * Math.exp(-Math.max(0, t - 0.35) * 2.6);
-          if (tick) h.f.set(2100 * Math.exp(-t * 1.1) + 260, 1.6); h.f.run(noise()); y = h.f.band * e * 0.32; send = 0.8; if (t > 3) h.on = false;
-        } else if (h.kind === 3) { // a population bolts: impact, body, air
-          h.p += (40 + 88 * Math.exp(-t * 22)) / sampleRate; if (tick) h.f.set(300 + 3200 * Math.exp(-t * 9), 0.7); h.f.run(noise());
-          y = Math.tanh(sine(h.p) * 1.5) * Math.exp(-t * 2.4) * Math.min(1, t * 220) * 0.6 + h.f.low * Math.exp(-t * 7) * 0.7; if (t > 3.5) h.on = false;
-        } else if (h.kind === 4) { // everything sinks: three modes of the sphere, falling
-          const f = 38 + 200 * Math.exp(-t * 1.35); h.p += f / sampleRate; const e = Math.min(1, t / 0.4) * Math.exp(-Math.max(0, t - 0.8) * 1.1);
-          y = (sine(h.p) * 0.6 + sine(h.p * 1.605) * 0.3 + sine(h.p * 2.158) * 0.2) * e * 0.26; send = 0.6; if (t > 6) h.on = false;
-        } else { // arrival: a low soft bell in the sphere's own ratios
-          h.p += 116 / sampleRate; const a = Math.min(1, t * 90);
-          y = (sine(h.p) * Math.exp(-t * 1.8) * 0.5 + sine(h.p * 1.605) * Math.exp(-t * 2.6) * 0.35 + sine(h.p * 2.158) * Math.exp(-t * 3.4) * 0.25) * a * 0.27; send = 1; if (t > 4) h.on = false;
-        }
-        y *= h.a; kl += y * h.l; kr += y * h.r; sl += y * h.l * send; sr += y * h.r * send;
-      }
+      // Keep the balance on both dry sound and reverb sends.
+      l = l * BACKGROUND + x; r = r * BACKGROUND + y;
+      kl *= BACKGROUND; kr *= BACKGROUND;
+      sl = sl * BACKGROUND + x * 0.14; sr = sr * BACKGROUND + y * 0.14;
 
-      // --- master. The kind side of the mix gets its top turned down; flames,
-      // stripes and hits keep theirs, because they come and go.
+      // --- master
       this.top[0].run(l); this.top[1].run(r);
       room.run(sl, sr);
       l = this.top[0].low * 0.6 + l * 0.4 + kl + room.l * 0.42; r = this.top[1].low * 0.6 + r * 0.4 + kr + room.r * 0.42;

@@ -15,7 +15,7 @@
 
 import { RULE_FLOATS, WAVE, brainWave, fitLoop, makeLoop, swing, type Loop } from './brain.ts';
 import { BANDS, addToBands, lightHz } from './light.ts';
-import { SynthEvolve } from './synthEvolve.ts';
+import { SynthEvolve, type Lead } from './synthEvolve.ts';
 
 export const VOICES = 8;
 export const PER_VOICE = 24;
@@ -60,8 +60,7 @@ export interface Sound {
   stripes: Float32Array;
   /** Per line: level, seconds per lap, which way across the stereo field. */
   scan: Float32Array;
-  /** Per grain: band, Hz, level, pan. */
-  grains: number[];
+  lead: Lead;
   events: number[];
   /** 0 still .. 1 lively. */
   motion: number;
@@ -99,11 +98,9 @@ export class Scene {
   private last = new Map<string, number>();
   private registerAt = -Infinity;
   private started = -1;
-  private readonly random: () => number;
   private readonly synth: SynthEvolve;
 
   constructor(random: () => number = Math.random) {
-    this.random = random;
     this.synth = new SynthEvolve(random);
   }
 
@@ -113,7 +110,6 @@ export class Scene {
     if (opening) this.started = now;
     const total = VOICES * PER_VOICE;
     const events: number[] = [];
-    const grains: number[] = [];
     const bands = new Float32Array(BANDS);
     const panSum = new Float32Array(BANDS);
     const panSquare = new Float32Array(BANDS);
@@ -152,21 +148,14 @@ export class Scene {
       const jump = this.lastCohort[k] === cohort ? Math.abs(signal - this.lastSignal[k]!) : 0;
       this.lastSignal[k] = signal;
       this.lastCohort[k] = cohort;
-      // Heard one time in sixteen, so the rate still says how many fired.
-      if (jump > 0.6 && v > 0.004) {
-        fired++;
-        if (this.random() >= 0.065) continue;
-        let top = 0;
-        for (let b = 1; b < BANDS; b++) if (one[b]! > one[top]!) top = b;
-        grains.push(top, lightHz(h, (k & 1) as 0 | 1), clamp(jump / 3, 0.2, 1) * near, x);
-      }
+      if (jump > 0.6 && v > 0.004) fired++;
     }
     // Whatever it is doing when listening starts is its habit, not an event.
     if (opening) this.pace = this.habit = speed;
     const spread = 1 - Math.hypot(sx, sy);
     const lively = clamp(speed / (speed + 0.09), 0, 1);
 
-    // All firings drive evolution, even the ones omitted from the grain mix.
+    // A burst accelerates the continuous tone without striking separate notes.
     const synth = this.synth;
     synth.advance(dt, lively, spread, Math.min(1, fired / (total * Math.max(0.01, dt) * 2)));
 
@@ -179,6 +168,7 @@ export class Scene {
     const voices = new Float32Array(VOICES * 4);
     const waves = new Float32Array(VOICES * 2 * WAVE);
     let fresh = 0;
+    let steering = 0, response = 0;
     const ease = 1 - Math.exp(-dt / 0.16);
     for (let v = 0; v < VOICES; v++) {
       let hx = 0, hy = 0, px = 0, vs = 0;
@@ -218,6 +208,8 @@ export class Scene {
         this.strength[v] = brainWave(r, v * RULE_FLOATS, loop, tuned, waves, v * 2 * WAVE, synth.timbre);
       }
       const s = this.strength[v]!;
+      steering += clamp(lean, -1, 1) / VOICES;
+      response += (s / (s + 0.55)) / VOICES;
       const level = (s / (s + 0.55)) * (0.25 + 0.75 * clamp(vs / (vs + 0.09), 0, 1));
       voices[v * 4 + 1] = level * this.notice(v, loop, dt) * synth.accent(tuned, v);
     }
@@ -251,7 +243,8 @@ export class Scene {
     return {
       voices, waves, fresh, bands: out, modulation: synth.modulation.slice(), bodyHz: synth.bodyHz,
       ...this.scan(r, lively, dt),
-      grains, events, motion: lively, cold,
+      lead: synth.lead(lively, 0.75 * steering + 0.25 * sy, response),
+      events, motion: lively, cold,
     };
   }
 
@@ -400,7 +393,7 @@ export class Scene {
     } else this.quietSince = -1;
   }
 
-  /** The evolver reached a new creature: a soft low bell, once. */
+  /** A new arrival nudges the same sustained phrase. */
   arrived(now: number): number[] {
     if (now - (this.last.get('arrive') ?? -Infinity) < 5) return [];
     this.last.set('arrive', now);
