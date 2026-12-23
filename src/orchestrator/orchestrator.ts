@@ -167,7 +167,7 @@ import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts'
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
 import { DepthLog, sphereView } from '../telemetry/sphereDepth.ts';
 import { MotionTrace } from '../telemetry/motionTrace.ts';
-import type { Soundscape } from '../sound/soundscape.ts';
+import type { SoundEvent, Soundscape } from '../sound/soundscape.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { GatheredProbe } from '../telemetry/gathered.ts';
 import { TrailProbe } from '../telemetry/birthTrail.ts';
@@ -475,6 +475,10 @@ export class Orchestrator implements CommandBus {
   private motionTrace?: MotionTrace;
   /** The live soundscape. Listens after each submit; never feeds back. */
   sound: Soundscape | null = null;
+
+  soundEvent(event: SoundEvent): void {
+    this.telemetry.event('sound', event);
+  }
 
   /**
    * Which controls get used, to the same log. Gathering only -- see

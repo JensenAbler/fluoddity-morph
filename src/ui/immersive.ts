@@ -92,11 +92,13 @@ export function cornersIcon(outward = true, size = 16): SVGSVGElement {
   return svg;
 }
 
+type SoundStatus = import('../sound/soundscape.ts').SoundStatus;
+
 /** The live soundscape, as much of it as a button needs (`sound/soundscape.ts`). */
 export interface SoundSwitch {
   toggle(): void;
   /** Called at once with the present state, then on every change. */
-  onChange(watcher: (on: boolean) => void): void;
+  onChange(watcher: (on: boolean, status: SoundStatus) => void): void;
 }
 
 /** A loudspeaker, with waves when on and a stroke through it when off. */
@@ -120,10 +122,15 @@ export function soundIcon(on: boolean, size = 16): SVGSVGElement {
 /** Keep a button's icon and label in step with the sound. */
 export function bindSoundButton(button: HTMLButtonElement, sound: SoundSwitch, size: number): void {
   button.dataset['soundToggle'] = '';
-  sound.onChange((on) => {
+  sound.onChange((on, status) => {
+    const waiting = status === 'waiting' || status === 'retry';
+    const label = on ? 'Turn the sound off' : waiting ? 'Retry sound' :
+      status === 'starting' ? 'Starting sound' : 'Turn the sound on';
+    button.dataset['soundState'] = status;
     button.replaceChildren(soundIcon(on, size));
-    button.title = on ? 'Turn the sound off (U)' : 'Hear the creatures (U)';
-    button.setAttribute('aria-label', on ? 'Turn the sound off' : 'Turn the sound on');
+    button.title = label + ' (U)';
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-busy', String(status === 'starting'));
     button.setAttribute('aria-pressed', String(on));
   });
 }
@@ -181,6 +188,9 @@ export class Immersive {
   /** Listening for the first gesture to retry a refused fullscreen request. */
   private gestureArmed = false;
   private readonly onGesture = (e: Event): void => {
+    // Fullscreen must not spend the speaker button's user activation.
+    if (e.target instanceof Element && e.target.closest('[data-sound-toggle]')) return;
+    if (e instanceof KeyboardEvent && e.code === 'KeyU') return;
     // Escape is the way OUT; it must never be the thing that goes fullscreen.
     if (e instanceof KeyboardEvent && e.key === 'Escape') return;
     this.tryFullscreen();

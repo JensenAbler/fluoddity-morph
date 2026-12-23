@@ -591,6 +591,7 @@ class Soundscape extends AudioWorkletProcessor {
     // master
     this.top = [new Filter(), new Filter()]; for (const f of this.top) f.set(3400, 0.6);
     this.dc = new Float32Array(4); this.loud = 0.02; this.lift = 1; this.squeeze = 1;
+    this.untilPulse = 0;
     this.port.onmessage = (e) => this.take(e.data);
   }
 
@@ -908,6 +909,12 @@ class Soundscape extends AudioWorkletProcessor {
     const energy = power / (2 * N);
     this.accompaniment += (energy - this.accompaniment) *
       (1 - Math.exp(-dt / (energy > this.accompaniment ? .10 : .20)));
+    // A liveness signal only. Natural silence still counts as rendering.
+    this.untilPulse -= N;
+    if (this.untilPulse <= 0) {
+      this.untilPulse = sampleRate / 2;
+      this.port.postMessage?.({ render: true });
+    }
     return true;
   }
 }

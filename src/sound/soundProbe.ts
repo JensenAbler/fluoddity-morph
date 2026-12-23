@@ -127,7 +127,7 @@ export class SoundProbe {
   private readonly born = performance.now();
   private pending = false;
   private takenAt = -Infinity;
-  /** Set for good on any GPU error: the sound stops, the picture does not. */
+  private disposed = false;
   failed = false;
 
   constructor(device: GPUDevice) {
@@ -147,18 +147,31 @@ export class SoundProbe {
       compute: { module: device.createShaderModule({ code: source, label: 'sound probe' }), entryPoint: 'main' },
     };
     void device.createComputePipelineAsync(this.recipe)
-      .then((p) => { this.pipeline ??= p; })
-      .catch(() => { this.failed = true; });
+      .then((p) => { if (!this.disposed) this.pipeline ??= p; })
+      .catch(() => { if (!this.pipeline && !this.disposed) this.failed = true; });
+  }
+
+  stalled(now: number): boolean {
+    return this.pending && now - this.takenAt > 4000;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.staging.destroy();
+    this.output.destroy();
+    this.uniform.destroy();
   }
 
   /** After the frame's submit. `heard` gets the reading whenever it lands. */
   observe(system: ParticleSystem, wraps: boolean, now: number, heard: (reading: Float32Array) => void): void {
-    if (this.failed || this.pending) return;
+    if (this.disposed || this.failed || this.pending) return;
     if (this.pipeline === null) {
       // A busy GPU can put off a background compile for as long as it stays
       // busy, and this app keeps it busy. Past a moment, build it on the spot.
       if (now - this.born < 1500) return;
-      this.pipeline = this.device.createComputePipeline(this.recipe);
+      try { this.pipeline = this.device.createComputePipeline(this.recipe); }
+      catch { this.failed = true; return; }
     }
     if (now - this.takenAt < INTERVAL_MS || system.frameCount <= 0) return;
     try {
@@ -188,11 +201,18 @@ export class SoundProbe {
       this.pending = true;
       this.takenAt = now;
       void this.staging.mapAsync(GPUMapMode.READ).then(() => {
-        const reading = new Float32Array(this.staging.getMappedRange().slice(0));
-        this.staging.unmap();
         this.pending = false;
+        if (this.disposed) return;
+        let reading: Float32Array;
+        try {
+          reading = new Float32Array(this.staging.getMappedRange().slice(0));
+          this.staging.unmap();
+        } catch { this.failed = true; return; }
         heard(reading);
-      }).catch(() => { this.failed = true; });
+      }, () => {
+        this.pending = false;
+        if (!this.disposed) this.failed = true;
+      });
     } catch {
       this.failed = true;
     }

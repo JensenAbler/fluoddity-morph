@@ -251,7 +251,7 @@ async function start(): Promise<void> {
   // THE LIVE SOUNDSCAPE (src/sound). Silent, and free, until someone asks: the
   // speaker button, `U`, or a link with `?sound`, which starts it on the first
   // tap because no browser lets a page make noise before one.
-  const sound = new Soundscape(device);
+  const sound = new Soundscape(device, event => orchestrator.soundEvent(event));
   orchestrator.sound = sound;
   sound.arm(params.get('sound'));
 

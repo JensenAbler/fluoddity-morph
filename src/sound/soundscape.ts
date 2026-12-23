@@ -16,8 +16,13 @@ import type { SphereOrbit } from '../camera/sphere.ts';
 import { Scene, type Look } from './scene.ts';
 import { projectFlat, projectGlobe } from './place.ts';
 import { SoundProbe } from './soundProbe.ts';
-import processorUrl from './processor.js?url';
 import { loadRecordings } from './recordings.ts';
+
+const processorUrl = new URL('./processor.js', import.meta.url).href;
+const STALL_MS = 2200;
+export type SoundStatus = 'off' | 'starting' | 'playing' | 'waiting' | 'retry';
+type Watcher = (on: boolean, status: SoundStatus) => void;
+export interface SoundEvent { status: SoundStatus; reason: string; context: string }
 
 const STORAGE_KEY = 'fluoddity-morph-sound';
 const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
@@ -51,7 +56,12 @@ export class Soundscape {
   private probe: SoundProbe | null = null;
   private scene = new Scene();
   private wanted = false;
-  private starting = false;
+  private status: SoundStatus = 'off';
+  private lastRender = 0;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+  private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private recovering = false;
+  private probeRetries = 0;
   private heardAt = 0;
   private gestureAt = 0;
   private held = false;
@@ -61,23 +71,33 @@ export class Soundscape {
   private stepRate = 0;
   private arrivals = -1;
   private armed = false;
-  private readonly watchers = new Set<(on: boolean) => void>();
+  private readonly watchers = new Set<Watcher>();
+  private readonly report: (event: SoundEvent) => void;
 
-  constructor(device: GPUDevice) {
+  constructor(device: GPUDevice, report: (event: SoundEvent) => void = () => {}) {
     this.device = device;
+    this.report = report;
     document.addEventListener('visibilitychange', () => {
-      // Nothing is simulated in a hidden tab, so there is nothing to hear.
-      if (this.context === null) return;
-      if (document.hidden) void this.context.suspend();
-      else if (this.wanted) void this.context.resume().catch(() => {});
+      if (document.hidden) this.hide();
+      else this.foreground();
     });
+    window.addEventListener('pagehide', () => this.hide());
+    window.addEventListener('pageshow', e => { if (e.persisted) this.foreground(); });
   }
 
+  /** Used by the renderer to know when to provide the scene. */
   get on(): boolean { return this.wanted; }
 
-  onChange(watcher: (on: boolean) => void): void {
+  onChange(watcher: Watcher): void {
     this.watchers.add(watcher);
-    watcher(this.wanted);
+    watcher(this.status === 'playing', this.status);
+  }
+
+  private show(status: SoundStatus, reason: string): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.report({ status, reason, context: this.context?.state ?? 'none' });
+    for (const watcher of this.watchers) watcher(status === 'playing', status);
   }
 
   /** Only accepted canvas taps. A first tap can arrive before addModule resolves. */
@@ -87,33 +107,43 @@ export class Soundscape {
     else this.pendingTap = x;
   }
 
-  /** From a tap or a key press, always: that is what lets the audio start. */
-  toggle(): void { this.set(!this.wanted); }
+  /** A crossed-out speaker means retry, even if sound was already requested. */
+  toggle(): void {
+    const playing = this.status === 'playing' && this.context?.state === 'running'
+      && performance.now() - this.lastRender < STALL_MS;
+    this.set(!(playing || (this.status === 'starting' && this.context?.state === 'running' && !this.node)));
+  }
 
   set(on: boolean): void {
-    if (on === this.wanted) return;
-    if (!on) this.disarm();
+    if (on && this.status === 'playing' && this.context?.state === 'running'
+        && performance.now() - this.lastRender < STALL_MS) return;
     this.wanted = on;
     try { localStorage.setItem(STORAGE_KEY, on ? '1' : '0'); } catch { /* private window */ }
-    if (on) void this.start();
-    else {
+    if (this.suspendTimer !== null) clearTimeout(this.suspendTimer);
+    this.suspendTimer = null;
+    if (on) {
+      this.retire();
+      this.start();
+    } else {
+      this.disarm();
+      this.cancelWatch();
       this.pendingTap = null;
       this.node?.port.postMessage({ on: false });
-      // After the fade, stop the clock: a suspended context uses no battery.
-      setTimeout(() => { if (!this.wanted) void this.context?.suspend(); }, 900);
+      this.show('off', 'mute');
+      // Keep the original fade, but never reuse a possibly wedged output
+      // on a quick off/on. A slow module load has nothing to fade.
+      if (!this.node) this.retire();
+      else this.suspendTimer = setTimeout(() => { if (!this.wanted) this.retire(); }, 900);
     }
-    for (const watcher of this.watchers) watcher(on);
   }
 
   /** Begin on the first gesture, if this visit wants sound. `?sound=0` refuses. */
   arm(param: string | null): void {
     let remembered: string | null = null;
     try { remembered = localStorage.getItem(STORAGE_KEY); } catch { /* private window */ }
-    const wants = param === null ? remembered === '1' : param !== '0';
-    if (wants) this.listenForGesture();
+    if (param === null ? remembered === '1' : param !== '0') this.listenForGesture();
   }
 
-  /** Browsers differ on which event unlocks audio, so try each until one does. */
   private listenForGesture(): void {
     if (this.armed) return;
     this.armed = true;
@@ -121,67 +151,178 @@ export class Soundscape {
   }
 
   private readonly first = (e: Event): void => {
-    // The sound button's own tap must toggle, not be turned on and then off.
-    if (e.target instanceof Element && e.target.closest('[data-sound-toggle]') !== null) return;
+    if (!this.armed || document.hidden || (e.target instanceof Element && e.target.closest('[data-sound-toggle]'))) return;
     if (e instanceof KeyboardEvent && (e.key === 'Escape' || e.code === 'KeyU')) return;
-    if (this.wanted) void this.context?.resume().catch(() => {});
-    else this.set(true);
+    if (!this.wanted) this.set(true);
+    else if (this.context && this.context.state !== 'running') this.resume(this.context);
   };
 
   private disarm(): void {
     if (!this.armed) return;
     this.armed = false;
-    for (const kind of GESTURES) window.removeEventListener(kind, this.first, true);
+    for (const kind of GESTURES) window.removeEventListener(kind, this.first, { capture: true });
   }
 
-  private async start(): Promise<void> {
-    if (this.starting) return;
-    this.starting = true;
+  private cancelWatch(): void {
+    if (this.watchdog !== null) clearTimeout(this.watchdog);
+    this.watchdog = null;
+  }
+
+  private retire(): void {
+    this.cancelWatch();
+    const context = this.context;
+    this.context = null;
+    if (this.node) {
+      this.node.port.onmessage = null;
+      this.node.disconnect();
+      this.node.port.close();
+      this.node = null;
+    }
+    this.probe?.dispose();
+    this.probe = null;
+    if (context && context.state !== 'closed') void context.close().catch(() => {});
+  }
+
+  private failed(reason: string): void {
+    if (!this.wanted) return;
+    this.disarm();
+    this.pendingTap = null;
+    this.show('retry', reason);
+    this.wanted = false;
+    this.retire();
+  }
+
+  private hide(): void {
+    const c = this.context;
+    if (!c || !this.wanted) return;
+    this.cancelWatch();
+    this.pendingTap = null;
+    this.show('waiting', 'hidden');
+    if (c.state !== 'closed') void c.suspend().catch(() => {});
+  }
+
+  private foreground(): void {
+    if (!this.wanted || document.hidden || !this.context) return;
+    if (this.context.state === 'closed') { this.failed('closed'); return; }
+    this.show('starting', 'visible');
+    this.listenForGesture();
+    this.resume(this.context);
+    this.watch(this.context);
+  }
+
+  private resume(c: AudioContext): void {
+    // Request inside the gesture, even while addModule or a previous resume
+    // is pending. Neither promise is guaranteed to settle on interruption.
+    void c.resume().catch(() => {
+      if (this.context === c && this.wanted && !document.hidden && c.state !== 'running') {
+        this.show('waiting', 'resume-blocked');
+        this.listenForGesture();
+      }
+    });
+  }
+
+  private stateChanged(c: AudioContext): void {
+    if (this.context !== c || !this.wanted || document.hidden) return;
+    if (c.state === 'closed') { this.failed('closed'); return; }
+    if (c.state !== 'running') {
+      this.show('waiting', String(c.state));
+      this.listenForGesture();
+    }
+    if (this.watchdog === null) this.watch(c);
+  }
+
+  // A running AudioContext can still have a stopped render clock on iOS.
+  // Check actual render callbacks, never the amplitude of a quiet creature.
+  private watch(c: AudioContext): void {
+    this.cancelWatch();
+    this.watchdog = setTimeout(() => {
+      if (this.context !== c || !this.wanted || document.hidden) return;
+      if (!this.node) { this.failed('module-timeout'); return; }
+      if (this.status === 'playing' && performance.now() - this.lastRender < STALL_MS) {
+        this.watch(c);
+        return;
+      }
+      if (this.recovering || c.state === 'closed') { this.failed('render-timeout'); return; }
+      this.recovering = true;
+      this.show('waiting', 'render-stalled');
+      this.listenForGesture();
+      if (c.state === 'running') {
+        void c.suspend().then(() => {
+          if (this.wanted && !document.hidden && this.context === c) this.resume(c);
+        }).catch(() => { if (this.context === c) this.failed('suspend'); });
+      } else this.resume(c);
+      this.watch(c);
+    }, this.node ? STALL_MS : 10000);
+  }
+
+  private start(): void {
+    this.show('starting', 'enable');
+    this.listenForGesture();
+    this.recovering = false;
+    this.probeRetries = 0;
     try {
-      if (this.context === null) {
-        // Play through an iPhone's silent switch, as a video does (Safari 17+).
-        const session = (navigator as { audioSession?: { type: string } }).audioSession;
-        if (session !== undefined) session.type = 'playback';
-        const context = new AudioContext({ latencyHint: 'interactive' });
-        context.addEventListener('statechange', () => {
-          if (context.state === 'running') this.disarm();
-        });
-        this.context = context;
-      }
-      // Asked for inside the gesture, before anything is awaited, and NOT waited
-      // for: refused, it stays pending until a gesture the browser does accept.
-      void this.context.resume().catch(() => {});
-      if (this.context.state !== 'running') this.listenForGesture();
-      if (this.node === null) {
-        await this.context.audioWorklet.addModule(processorUrl);
-        this.node = new AudioWorkletNode(this.context, 'fluoddity-soundscape', {
-          numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-        });
-        this.node.connect(this.context.destination);
-        void loadRecordings(this.context, this.node.port);
-      }
-      this.probe ??= new SoundProbe(this.device);
+      // Optional on iOS. A refused session change must not cancel Web Audio.
+      const session = (navigator as { audioSession?: { type: string } }).audioSession;
+      if (session) session.type = 'playback';
+    } catch { /* use the browser default */ }
+    try {
+      const c = new AudioContext({ latencyHint: 'interactive' });
+      this.context = c;
+      c.addEventListener('statechange', () => this.stateChanged(c));
+      this.resume(c);
+      this.watch(c);
+      void this.connect(c);
+    } catch { this.failed('context'); }
+  }
+
+  private async connect(c: AudioContext): Promise<void> {
+    try {
+      await c.audioWorklet.addModule(processorUrl);
+      if (this.context !== c || !this.wanted) return;
+      const node = new AudioWorkletNode(c, 'fluoddity-soundscape', {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+      });
+      this.node = node;
+      node.addEventListener('processorerror', () => {
+        if (this.node === node) this.failed('processor');
+      });
+      node.port.onmessage = e => {
+        if (this.node !== node || !this.wanted || document.hidden || c.state !== 'running' || !e.data?.render) return;
+        this.lastRender = performance.now();
+        this.recovering = false;
+        this.disarm();
+        this.show('playing', 'render');
+      };
       this.scene = new Scene();
-      this.heardAt = 0;
+      this.heardAt = this.gestureAt = this.hold = this.ascent = this.stepRate = 0;
       this.held = false;
-      this.hold = this.ascent = this.gestureAt = 0;
-      this.node.port.postMessage({ on: this.wanted });
+      this.arrivals = -1;
+      node.connect(c.destination);
+      void loadRecordings(c, node.port);
       if (this.pendingTap !== null) this.tap(this.pendingTap);
-    } catch (err: unknown) {
-      console.warn(`The soundscape could not start: ${String(err)}`);
-      this.wanted = false;
-      for (const watcher of this.watchers) watcher(false);
-    } finally {
       this.pendingTap = null;
-      this.starting = false;
+      if (!document.hidden) this.watch(c);
+    } catch {
+      if (this.context === c) this.failed('module');
     }
   }
 
   /** Once per rendered frame, after its submit. Does nothing while off. */
   observe(frame: Heard): void {
-    if (!this.wanted || this.node === null || this.probe === null) return;
+    if (!this.wanted || !this.node || document.hidden || this.context?.state !== 'running') return;
     if (frame.dt > 0) this.stepRate += (frame.steps / Math.max(frame.dt, 1 / 240) - this.stepRate) * 0.1;
     const now = performance.now();
+    if (this.probe?.failed || this.probe?.stalled(now)) {
+      if (this.probeRetries >= 1) { this.failed('probe'); return; }
+      this.probeRetries++;
+      this.report({ status: this.status, reason: 'probe-retry', context: this.context.state });
+      this.probe.dispose();
+      this.probe = null;
+      this.heardAt = 0;
+      this.scene = new Scene();
+    }
+    try { this.probe ??= new SoundProbe(this.device); }
+    catch { this.failed('probe-init'); return; }
     // Send gesture edges immediately, before the asynchronous GPU read.
     // A steady press keeps its own heartbeat even when the probe stalls.
     const { held, hold, ascent = 0 } = frame;
@@ -211,15 +352,20 @@ export class Soundscape {
       layout: frame.system.entityCount * 1000 + frame.cohorts,
       globe: orbit.enabled,
     };
-    this.probe.observe(frame.system, frame.wraps, now, (reading) => {
-      if (!this.wanted || this.node === null) return;
+    const probe = this.probe;
+    probe.observe(frame.system, frame.wraps, now, (reading) => {
+      if (this.probe !== probe || !this.wanted || !this.node || document.hidden) return;
       // Use the time at which the positions were sampled. Readback latency
       // can vary independently of the speed on screen.
       const at = now / 1000;
       const dt = this.heardAt > 0 ? Math.min(0.5, at - this.heardAt) : 0.05;
-      this.heardAt = at;
-      const sound = this.scene.hear(reading, look, at, dt);
-      this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
+      try {
+        const sound = this.scene.hear(reading, look, at, dt);
+        this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
+        if (!this.heardAt) this.report({ status: this.status, reason: 'field', context: this.context?.state ?? 'none' });
+        this.heardAt = at;
+        this.probeRetries = 0;
+      } catch { this.failed('scene'); }
     });
   }
 }
