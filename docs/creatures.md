@@ -28,6 +28,8 @@ Some creatures move freely from a dense start but barely move when scattered. Pa
 4. Measure up to 1,024 distances. Slow the approach as the last particle needed for the target nears a radius of 0.03. The first sufficient reading removes the pull. Without GPU readings, estimate radial travel. A 14-second limit prevents a stuck birth.
 5. Blend the rules, color and local drive over 1.25 seconds. Hold the selected speed for the first second after release, ease up over four seconds and stay fast through the creature. Ease back down over four seconds as the next transition starts. The planner excludes the last creature by birth identity and by matching rule and physics, including aliases such as Pearls and Whisker Pearls.
 
+Holding the canvas advances gathering, travel, and release with the boost, up to 12×. The release blend keeps at least five frames at typical display rates. Even when extra ticks run on fewer particles, the first tick moves the others by their full share of the pull, with the same soft stop. The probe still samples the entire population. Formation counts actual physics ticks only once.
+
 With sound enabled, projected movement controls the continuous bed. Nearby particles moving across one another and differences in their sensor readings drive impacts. A handful of bright patches in the rendered image determine how loud and layered the result can get. Transitions favor rainstick, bamboo, water and rolling marble gestures. These can also surface during a stay.
 
 ### How little gathering is enough?

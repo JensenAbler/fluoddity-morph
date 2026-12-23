@@ -52,7 +52,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
  *                                             z: local drive remaining   w: birth pull scale
  *   birth      : vec4f      (16)  offset 96   xyz: world point or normal   w: reach
- *                                             z: stride > 1 only with no birth
+ *   playback   : vec4f      (16)  offset 112  x: this stride   y: extra stride   z: ticks
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
  * `textureSize(canvas_texture, 0)` at five sites per invocation
@@ -60,7 +60,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  * via reset/fence, and `:384`); at 600k entities x 30 sub-steps that is not
  * free, and the value is constant for the whole pass anyway.
  */
-export const ENTITY_UPDATE_UNIFORM_SIZE = 112;
+export const ENTITY_UPDATE_UNIFORM_SIZE = 128;
 
 /** `CanvasUniforms` -- 48 bytes. world (32) + flags (16). */
 export const CANVAS_UNIFORM_SIZE = 48;
@@ -142,10 +142,9 @@ function withWorld(
 const AFTER_WORLD = WORLD_DATA_SIZE / 4;
 
 /** Even at the fastest setting every live particle advances once a frame.
- * Keep births and the sand lifetime pool at their normal sampling density. */
-export function holdStepStride(request: number, slot: number, perCohort: boolean,
-  birth: import('./birthField.ts').BirthField | null): number {
-  if (slot === 0 || !perCohort || birth !== null) return 1;
+ * The sand lifetime pool always runs at its normal sampling density. */
+export function holdStepStride(request: number, slot: number, perCohort: boolean): number {
+  if (slot === 0 || !perCohort) return 1;
   return request === 2 || request === 4 || request === 8 ? request : 1;
 }
 
@@ -170,6 +169,8 @@ export function packEntityUpdateUniforms(
   camera: CameraStrengths = NO_CAMERA,
   birth: import('./birthField.ts').BirthField | null = null,
   stride = 1,
+  extraStride = 1,
+  steps = 1,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -206,11 +207,11 @@ export function packEntityUpdateUniforms(
     f32[AFTER_WORLD + 15] = birth.pullScale ?? 1;
     f32.set(birth.center, AFTER_WORLD + 16);
     f32[AFTER_WORLD + 19] = birth.radius;
-  } else if (stride > 1) {
-    // A flat point has z=0 and a sphere normal has |z| <= 1. Values above
-    // one belong exclusively to reduced, zero-radius hold ticks.
-    f32[AFTER_WORLD + 18] = stride;
   }
+  // Keep these independent of the attractor, including a sphere's normal.
+  f32[AFTER_WORLD + 20] = stride;
+  f32[AFTER_WORLD + 21] = extraStride;
+  f32[AFTER_WORLD + 22] = steps;
 
   return buffer;
 }

@@ -137,8 +137,9 @@ struct EntityUpdateUniforms {
     // A NEW vec4 rather than more spare lanes: `flags` had none left.
     camera     : vec4f,
     // xyz: world point or unit normal   w: local radius (0 outside a birth)
-    // z > 1 with radius 0: index stride for an extra substep during a hold
     birth      : vec4f,
+    // x: this tick's stride, y: stride on extra ticks, z: ticks this frame
+    playback   : vec4f,
 }
 @group(0) @binding(2) var<uniform> u : EntityUpdateUniforms;
 
@@ -160,10 +161,7 @@ struct EntityUpdateUniforms {
 
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
 fn hold_stride() -> u32 {
-    if (CONFIG_PER_COHORT && u.birth.w == 0.0 && u.birth.z > 1.0) {
-        return u32(u.birth.z);
-    }
-    return 1u;
+    return max(1u, u32(u.playback.x));
 }
 fn strafe_field_active() -> bool { return bitcast<i32>(u.flags.y) != 0; }
 fn canvas_res() -> vec2f { return u.canvas_res.xy; }
@@ -1072,9 +1070,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         // has a stable resting distance, uniform by area. Never pull a
         // particle past its own resting distance, even at a low frame rate.
         let rest = 0.022 * sqrt(hash(vec2f(f32(index), 3.17)));
-        let tick = u.camera.w * 0.01 / sqrt_world_size * gravity_expand(cfg_gravity_strafe(config));
+        // The first tick visits everyone. Particles skipped by the extra
+        // ticks take their whole frame's pull here, with the same soft stop.
+        // Extra strides are always powers of two, starting at index zero.
+        var pull_scale = u.camera.w;
+        let mask = max(1u, u32(u.playback.y)) - 1u;
+        if ((index & mask) != 0u) { pull_scale *= u.playback.z; }
+        let tick = pull_scale * 0.01 / sqrt_world_size * gravity_expand(cfg_gravity_strafe(config));
         let soften = clamp((dist - rest) / max(0.016, tick), 0.0, 1.0);
-        strafe_dir = -toward * (u.camera.w * weight * soften / max(1e-7, dist));
+        strafe_dir = -toward * (pull_scale * weight * soften / max(1e-7, dist));
         let drive = mix(1.0, u.camera.z, weight);
         force *= drive;
         strafe *= drive;

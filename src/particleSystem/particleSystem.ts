@@ -2029,6 +2029,7 @@ export class ParticleSystem {
     // world payload is identical across the frame, which is the same reasoning
     // as the desktop's cached `_world_uniform` (ARCHITECTURE.md:658-665). It is
     // rebuilt per sub-step here only because each slice must hold a full copy.
+    const extraStride = holdStepStride(this.holdStride, 1, this.perCohort);
     const entityBytes = new Uint8Array(this.entityUpdateStride * steps);
     const canvasBytes = new Uint8Array(this.canvasStride * steps);
     for (let i = 0; i < steps; i++) {
@@ -2048,7 +2049,9 @@ export class ParticleSystem {
             this.fieldStrengths,
             this.cameraStrengths,
             this.birth,
-            holdStepStride(this.holdStride, i, this.perCohort, this.birth),
+            i === 0 ? 1 : extraStride,
+            extraStride,
+            steps,
           ),
         ),
         i * this.entityUpdateStride,
@@ -2145,7 +2148,7 @@ export class ParticleSystem {
     pass.setBindGroup(1, textures);
     // Match the physical indices selected by this substep's uniform. The
     // full buffer stays bound so cohort boundaries and tap IDs stay put.
-    const stride = holdStepStride(this.holdStride, slot, this.perCohort, this.birth);
+    const stride = holdStepStride(this.holdStride, slot, this.perCohort);
     pass.dispatchWorkgroups(workgroupsFor(Math.ceil(this.activeEntityCount / stride)));
     pass.end();
   }

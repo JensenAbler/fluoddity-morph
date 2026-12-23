@@ -173,6 +173,62 @@ test('the physical pull starts at zero and takes four seconds to build', () => {
   }
 });
 
+test('fast-forward advances the physical ramp, critical reading and release together', () => {
+  for (const fps of [30, 60, 120]) {
+    const c = new Core(280, 10);
+    const view = { steps: 12, sqrtWorldSize: .7, gathered: 0, birthRate: 12 };
+    const speeds = [];
+    for (let i = 0; i < fps / 3; ++i) {
+      c.step(1 / fps, 12, view, FAST, null, 42);
+      const scale = c.field(camera(), [512, 1024], true)!.pullScale!;
+      const perTick = c.pull <= .05 ? 0 : .005 * 10 ** (4 * (c.pull - 1)) / view.sqrtWorldSize;
+      speeds.push(perTick * scale * 12 * fps);
+    }
+    assert.ok(Math.abs(c.clock - 4) < 1e-7);
+    assert.ok(speeds.at(-1)! > 12 * .26 && speeds.at(-1)! < 12 * .27);
+    assert.ok(Math.abs(speeds[speeds.length / 2 - 1]! / speeds.at(-1)! - .5) < 1e-6);
+    assert.ok(c.step(1 / fps, 12, { ...view, gathered: .97 }));
+    assert.equal(c.pull, 0);
+    assert.equal(c.unfold, 0);
+    for (let i = 0; i < 4; ++i) c.step(1 / fps, 12, view);
+    assert.ok(c.unfold > 0 && c.unfold < 1);
+    for (let i = 0; i < fps / 8; ++i) c.step(1 / fps, 12, view);
+    assert.equal(c.unfold, 1);
+
+    const timeout = new Core(280, 10);
+    let frames = 0;
+    while (timeout.phase === 'fall' && frames < 2 * fps) {
+      timeout.step(1 / fps, 12, view);
+      frames++;
+    }
+    assert.ok(Math.abs(frames - 14 * fps / 12) < 1.01);
+  }
+});
+
+test('a held tour keeps 12 ticks through Flies gathering, release and formation', () => {
+  const ev = evolver();
+  play(ev, () => ev.core !== null);
+  const c = ev.core!;
+  Object.assign(ev.coreView, { steps: 12, birthRate: 12, gathered: .74 });
+  for (let i = 0; i < 30; ++i) {
+    ev.step(1 / 60, 24);
+    assert.equal(ev.stepsFor(12), 12);
+  }
+  assert.equal(c.phase, 'fall');
+  assert.ok(Math.abs(c.clock - 6) < .01);
+  ev.coreView.gathered = .75;
+  assert.equal(ev.step(1 / 60, 24)!.configs[0]!.gravityStrafe, 0);
+  assert.equal(c.phase, 'emerge');
+  assert.equal(c.ticks, 0);
+  for (let i = 0; i < 250 && c.phase === 'emerge'; ++i) {
+    assert.equal(ev.stepsFor(12), 12);
+    ev.step(1 / 60, 24);
+  }
+  assert.equal(c.phase, 'stay');
+  assert.equal(c.unfold, 1);
+  assert.equal(ev.stepsFor(12), 12);
+});
+
 test('release on the first sufficient sample, before the speed ramp starts', () => {
   const small = new Core(280, 10, .15), large = new Core(280, 10, .85);
   const v = { steps: 1, sqrtWorldSize: 1, gathered: .149 };

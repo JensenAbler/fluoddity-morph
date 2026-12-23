@@ -32,6 +32,8 @@ const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10
 /** What the studio knows that the core needs: its own steps a frame, the world's scale, and how many particles are in. */
 export interface CoreView {
   steps: number;
+  /** Continuous speed of the hold, independent of manual steps and tour length. */
+  birthRate?: number;
   sqrtWorldSize: number;
   /** Null means no measurement. Estimate how far the particles have travelled. */
   gathered: number | null;
@@ -109,13 +111,18 @@ export class Core {
 
   /** One frame. Only the first frame with the new creature returns true. */
   step(dt: number, ran: number, view: CoreView, fast = FAST, departing?: Core | null, pathRate = 1): boolean {
+    const rate = view.birthRate ?? Math.min(12, pathRate);
     if (this.waiting > 0) {
-      this.waiting = Math.max(0, this.waiting - dt);
+      // Give the frozen trail at least 150 ms to arrive even at peak speed.
+      this.waiting = Math.max(0, this.waiting - dt * Math.min(rate, 5));
       return false;
     }
-    if (this.phase !== 'fall') this.released += dt;
-    // The stay belongs to the tour clock. The pull and release use real time.
-    this.clock += dt * (this.phase === 'stay' ? pathRate : 1);
+    // Advance the ramp, widening radius, travel and timeout together. Bound
+    // the distance between GPU readings and keep at least five blend frames
+    // on slow displays. Formation already counts actual physics ticks.
+    const birthDt = Math.max(dt, Math.min(dt * rate, .4));
+    if (this.phase !== 'fall') this.released += Math.max(dt, Math.min(birthDt, UNFOLD / 5));
+    this.clock += this.phase === 'stay' ? dt * pathRate : birthDt;
     this.ticks += ran;
     const falling = this.phase === 'fall';
     if (falling) {
@@ -146,7 +153,7 @@ export class Core {
       const steps = (departing ?? this).steps(view.steps, fast);
       // At 1x a single tick can exceed the slider's range. Preserve the
       // distance per second locally, capped inside the probe's .03 radius.
-      const travel = Math.min(speed * dt, 0.021 * steps);
+      const travel = Math.min(speed * birthDt, 0.021 * steps);
       this.pullScale = Math.max(1, travel * view.sqrtWorldSize / (0.005 * steps));
       this.travel += travel;
       this.setting = pullSetting(travel / steps, view.sqrtWorldSize);

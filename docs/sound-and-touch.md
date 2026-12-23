@@ -8,7 +8,7 @@ With sound enabled, a tap plays a short stereo excerpt near the point of contact
 
 Hold still for a quarter of a second. Once acceleration starts, you can move that finger freely. Lifting the original finger, a browser cancellation or leaving the page ends the hold. Over the next 2.4 seconds the simulation ramps toward 12×. SynthEvolve holds its high note, then a rising Shepard tone fades in. Longer holds keep shortening path transitions toward a 1.5-second minimum while the display keeps up.
 
-If frame time rises, the fast population fades down in stages to half, one quarter or one eighth. The rest of the particles continue at one step per frame. Gravity gathering keeps the whole population. Changes in density leave the hold intact. The synth receives the hold directly so it can continue when a particle reading is late. Sustained overload at minimum density can still limit the boost. Release to restore density and glide back over 2.8 seconds. The gesture leaves faster manual settings intact.
+If frame time rises, the fast population fades down in stages to half, one quarter or one eighth. The rest of the particles continue at one step per frame. A hold speeds up gravity, gathering and release. All particles receive the pull, even when only a fraction take extra steps. The pull stops at the creature’s usual critical mass. Changes in density leave the hold intact. The synth receives the hold directly so it can continue when a particle reading is late. Sustained overload at minimum density can still limit the boost. Release to restore density and glide back over 2.8 seconds. The gesture leaves faster manual settings intact.
 
 The camera starts off. The Camera panel can enable it. Motion control of path evolution is a separate opt-in setting.
 

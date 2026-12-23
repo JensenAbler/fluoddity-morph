@@ -146,6 +146,10 @@ export class PlaybackHold {
 
   steps(base: number): number { return Math.max(base, Math.min(PEAK, base + this.extra)); }
 
+  // Gravity follows the held boost even on short paths. Extra tour
+  // acceleration after 12× never shortens a birth beyond the physics rate.
+  get birthRate(): number { return 1 + (PEAK - 1) * this.load; }
+
   // Asymptotically approach a 1.5-second leg. Short user-selected legs
   // should never skip an entire creature in one or two frames.
   pathRateFor(strideSeconds: number): number {

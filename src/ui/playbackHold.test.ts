@@ -128,18 +128,43 @@ test('thinned release restores full density without a speed rebound', () => {
   assert.equal(h.density, 0);
 });
 
-test('holding accelerates a core stay without speeding up gathering or the release blend', () => {
-  const core = new Core(1, 60, .5);
-  const view = { steps: 5, sqrtWorldSize: 1, gathered: 0 };
-  core.step(.1, 5, view, 8, null, 5);
-  assert.equal(core.clock, .1);
-  core.step(.1, 5, { ...view, gathered: .51 }, 8, null, 5);
+test('a sustained hold follows gravity even on short paths, then glides back to normal', () => {
+  const h = new PlaybackHold();
+  h.press(1, 10, 10);
+  for (let i = 0; i < 360; ++i) h.advance(1 / 60, 1, true);
+  assert.equal(h.birthRate, 12);
+  assert.equal(h.pathRateFor(1.5), 1);
+  const core = new Core(84, 60, .5);
+  const view = { steps: h.steps(1), sqrtWorldSize: 1, gathered: 0, birthRate: h.birthRate };
+  core.step(1 / 60, 12, view, 8, null, h.pathRateFor(1.5));
+  assert.equal(core.clock, .2);
+  core.step(1 / 60, 12, { ...view, gathered: .51 }, 8, null, h.pathRate);
   assert.equal(core.phase, 'emerge');
-  core.step(.1, 5, view, 8, null, 5);
-  assert.ok(core.unfold < .05);
+  assert.equal(core.unfold, 0);
+  for (let i = 1; i <= 6; ++i) {
+    core.step(1 / 60, 12, view, 8, null, h.pathRate);
+    assert.equal(core.ticks, i * 12);
+    assert.ok(core.unfold > 0 && core.unfold < 1);
+  }
+  core.step(1 / 60, 12, view, 8, null, h.pathRate);
   assert.equal(core.phase, 'stay');
-  core.step(.1, 5, view, 8, null, 5);
-  assert.equal(core.clock, .5);
+  assert.equal(core.unfold, 1);
+  core.step(1 / 60, 12, view, 8, null, h.pathRate);
+  assert.equal(core.clock, (1 / 60) * h.pathRate);
+
+  const fall = new Core(280, 10);
+  h.release();
+  for (let i = 0; i < 180; ++i) {
+    const rate: number = h.birthRate;
+    h.advance(1 / 60, 1, true);
+    assert.ok(h.birthRate <= rate && rate - h.birthRate < .14);
+    if (i < 20) {
+      const before = fall.clock;
+      fall.step(1 / 60, h.steps(1), { ...view, steps: h.steps(1), birthRate: h.birthRate });
+      assert.ok(Math.abs(fall.clock - before - h.birthRate / 60) < 1e-8);
+    }
+  }
+  assert.equal(h.birthRate, 1);
 });
 
 test('drift across density changes keeps the original hold and pitch until lift', () => {

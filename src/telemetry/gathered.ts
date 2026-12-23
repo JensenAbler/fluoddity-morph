@@ -109,9 +109,9 @@ export class GatheredProbe {
   }
 
   /** While the frame's encoder is open. */
-  record(encoder: GPUCommandEncoder, entities: GPUBuffer, count: number, now: number, field: BirthField, critical: number): void {
+  record(encoder: GPUCommandEncoder, entities: GPUBuffer, count: number, now: number, field: BirthField, critical: number, birthRate = 1): void {
     if (this.state !== 'idle') return;
-    if ((this.nearby ?? 0) < critical * .5 && now - this.last < INTERVAL_MS) return;
+    if ((this.nearby ?? 0) < critical * .5 && now - this.last < INTERVAL_MS / birthRate) return;
     const runs = Math.min(RUNS, Math.floor(count / RUN));
     if (runs < 1) return;
     try {

@@ -1068,6 +1068,7 @@ export class Orchestrator implements CommandBus {
       Object.assign(this.evolver.coreView, {
         steps: this.playbackHold.steps(Math.max(1, Math.trunc(this.recorder?.settings.physicsSteps ?? this.prefs.physicsSteps))),
         sqrtWorldSize: this.system.sqrtWorldSize,
+        birthRate: this.playbackHold.birthRate,
         gathered: this.wasFalling ? this.gathered?.value ?? null : null,
         nearby: this.wasFalling ? this.gathered?.nearby ?? null : null,
         gap: this.wasFalling ? this.gathered?.gap ?? null : null,
@@ -1194,8 +1195,9 @@ export class Orchestrator implements CommandBus {
     const snapshot = this.birthTrail && core?.requestTrail();
     const birth = core?.field(this.camera.state, this.system.canvasSize, wrapBirth) ?? null;
     this.system.birth = birth ?? core?.recovery(visible.spherical) ?? null;
-    // Keep the full population available to the gravity concentration probe.
-    const holdDensity = this.system.birth || letterSystem || this.paused || this.recorder
+    // Gravity reaches everyone on the first tick. Keep the same density
+    // for the extra ticks and rendering all the way through release.
+    const holdDensity = letterSystem || this.paused || this.recorder
       ? 0 : Math.fround(this.playbackHold.density);
     this.system.holdStride = 1 << Math.floor(holdDensity);
     const at = sampleAt(schedule);
@@ -1430,7 +1432,8 @@ export class Orchestrator implements CommandBus {
       this.gathered ??= new GatheredProbe(this.device);
       if (!this.wasFalling) this.gathered.reset();
       this.wasFalling = true;
-      this.gathered.record(encoder, this.system.entityBufferForSand(), this.system.entityCount, performance.now(), birth, core.critical);
+      this.gathered.record(encoder, this.system.entityBufferForSand(), this.system.entityCount,
+        performance.now(), birth, core.critical, this.playbackHold.birthRate);
     } else if (this.evolver.core?.phase !== 'fall') this.wasFalling = false;
     this.temperatureProbe ??= new TemperatureProbe(this.device);
     if (!this.paused && this.probesEnabled) {

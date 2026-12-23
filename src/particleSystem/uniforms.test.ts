@@ -175,20 +175,20 @@ test('only a core birth uploads a point, reach and local drive', () => {
     on ? { center: [.25, -.5, .75], radius: .625, quiet: .125, pullScale: 2.5, halfWidth: 1, wrap: true, spherical: true } : null,
   ));
   assert.equal(pack(true).byteLength, ENTITY_UPDATE_UNIFORM_SIZE);
-  assert.deepEqual([...pack(true).slice(22)], [.125, 2.5, .25, -.5, .75, .625]);
-  assert.deepEqual([...pack(false).slice(22)], [0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...pack(true).slice(22, 28)], [.125, 2.5, .25, -.5, .75, .625]);
+  assert.deepEqual([...pack(false).slice(22, 28)], [0, 0, 0, 0, 0, 0]);
 });
 
 test('held frames keep a full first tick and thin only the extra studio ticks', () => {
   for (const stride of [1, 2, 4, 8]) {
-    assert.equal(holdStepStride(stride, 0, true, null), 1);
-    assert.equal(holdStepStride(stride, 1, false, null), 1);
-    const step = holdStepStride(stride, 2, true, null);
+    assert.equal(holdStepStride(stride, 0, true), 1);
+    assert.equal(holdStepStride(stride, 1, false), 1);
+    const step = holdStepStride(stride, 2, true);
     assert.equal(step, stride);
     const data = new Float32Array(packEntityUpdateUniforms(
       WORLD, [512, 1024], [1, 1], 5, null, false, STRENGTHS, undefined, null, step,
     ));
-    assert.deepEqual([...data.slice(24)], [0, 0, stride === 1 ? 0 : stride, 0]);
+    assert.deepEqual([...data.slice(24, 29)], [0, 0, 0, 0, stride]);
     for (const count of [1, 7, 257, 9603]) {
       let represented = 0;
       for (let i = 0; i < Math.ceil(count / step); i++) {
@@ -199,14 +199,27 @@ test('held frames keep a full first tick and thin only the extra studio ticks', 
       assert.equal(represented, count);
     }
   }
-  assert.equal(holdStepStride(3, 1, true, null), 1);
+  assert.equal(holdStepStride(3, 1, true), 1);
+});
+
+test('gravity keeps its sphere normal and accounts for every particle under load', () => {
   const birth = { center: [0, 0, 1] as const, radius: .625, quiet: .25,
     halfWidth: 1, wrap: true, spherical: true };
-  assert.equal(holdStepStride(8, 2, true, birth), 1);
-  const data = new Float32Array(packEntityUpdateUniforms(
-    WORLD, [512, 1024], [1, 1], 5, null, false, STRENGTHS, undefined, birth, 8,
-  ));
-  assert.deepEqual([...data.slice(24)], [0, 0, 1, .625]);
+  for (const stride of [1, 2, 4, 8]) {
+    const dose = new Array<number>(37).fill(0);
+    for (let slot = 0; slot < 12; ++slot) {
+      const data = new Float32Array(packEntityUpdateUniforms(
+        WORLD, [512, 1024], [1, 1], 5, null, false, STRENGTHS, undefined, birth,
+        holdStepStride(stride, slot, true), stride, 12,
+      ));
+      assert.deepEqual([...data.slice(24, 28)], [0, 0, 1, .625]);
+      assert.deepEqual([...data.slice(28)], [slot === 0 ? 1 : stride, stride, 12, 0]);
+      for (let i = 0; i < dose.length; i += data[28]!) {
+        dose[i]! += (i & (data[29]! - 1)) ? data[30]! : 1;
+      }
+    }
+    assert.ok(dose.every(v => v === 12));
+  }
 });
 
 test('reserved lanes are left zero', () => {
