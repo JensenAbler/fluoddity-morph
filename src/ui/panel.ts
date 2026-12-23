@@ -124,6 +124,7 @@ import {
   type SettingChange,
   type SplashVariant,
   buildLinkQuery,
+  withRadiance,
   loadLinkSettingsShown,
   saveLinkSettingsShown,
   withSharedName,
@@ -1843,8 +1844,15 @@ export class Panel {
             ),
           };
     // The recipient sees evolve on or off as the sharer had it (`withEvolveFlag`).
+    // So does radiance, when the sender has it on (`withRadiance`).
     const url = buildShareUrl(
-      { ...loc, search: withEvolveFlag(loc.search, status.evolve.running) },
+      {
+        ...loc,
+        search: withRadiance(
+          withEvolveFlag(loc.search, status.evolve.running),
+          this.bus.preferences,
+        ),
+      },
       this.bus.projectDocument(),
     );
     void copyText(url).then((ok) => {
@@ -1933,7 +1941,10 @@ export class Panel {
       {
         origin: window.location.origin,
         pathname: window.location.pathname,
-        search: withEvolveFlag(window.location.search, this.bus.status().evolve.running),
+        search: withRadiance(
+          withEvolveFlag(window.location.search, this.bus.status().evolve.running),
+          this.bus.preferences,
+        ),
       },
       this.bus.projectDocument(),
     );

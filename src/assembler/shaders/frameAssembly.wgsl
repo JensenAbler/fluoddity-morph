@@ -43,7 +43,7 @@ struct FrameAssemblyUniforms {
     // `flags.z`, NOT by being non-zero: a zero-length segment is a legitimate
     // preview on the frame the line arms.
     line       : vec4f,
-    sphere     : vec4f,   // x: midtone lift   yzw: reserved
+    sphere     : vec4f,   // x: midtone lift   y: radiance intensity   zw: reserved
     ripples    : array<vec4f, 3>, // xy: tap, z: radius, w: strength
 }
 
@@ -55,6 +55,7 @@ struct FrameAssemblyUniforms {
 @group(1) @binding(1) var bloom_tex : texture_2d<f32>;     // half-res bloom. A 1x1 dummy when off
 @group(1) @binding(2) var strafe_field : texture_2d<f32>;  // painted vector field. A 1x1 dummy until Step 9
 @group(1) @binding(3) var tex_sampler : sampler;
+@group(1) @binding(4) var radiance_tex : texture_2d<f32>;  // traced light. A 1x1 dummy when off
 
 fn reticle_style() -> i32 { return bitcast<i32>(u.flags.x); }
 fn trails_opacity() -> f32 { return u.flags.y; }
@@ -213,6 +214,15 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     let sample_uv = uv - wave.xy;
     let source_uv = select(sample_uv, vec2f(sample_uv.x, 1.0 - sample_uv.y), source_flipped());
     var color = textureSampleLevel(source, tex_sampler, source_uv, 0.0).rgb;
+
+    // -- radiance cascades: the traced light, added in linear space like bloom --
+    // Read at `source_uv` with NO flip: the cascades index the source by
+    // texel, so their light texture has the source's own orientation (see
+    // radianceScene.wgsl). The intensity is zero whenever the 1x1 dummy is
+    // bound, so the dummy is never read.
+    if (u.sphere.y > 0.0) {
+        color += textureSampleLevel(radiance_tex, tex_sampler, source_uv, 0.0).rgb * u.sphere.y;
+    }
 
     // -- bloom, added in linear space where adding light is meaningful --
     // The intensity carries the on/off switch (assembler.py:102-109): at zero

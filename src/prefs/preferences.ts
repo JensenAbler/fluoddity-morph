@@ -146,6 +146,26 @@ export interface Preferences {
   /** Spread of the blur kernel, in source-texel units. */
   readonly bloomRadius: number;
 
+  /**
+   * RADIANCE CASCADES: 2D global illumination. Every particle is a light, and
+   * its light spreads across the dark and casts shadows behind bright, dense
+   * regions. See `assembler/radiance.ts`. OFF by default, so worlds and links
+   * made before it existed look exactly as they did.
+   */
+  readonly radianceEnabled: boolean;
+  /** How much of the traced light is added to the picture. */
+  readonly radianceIntensity: number;
+  /** How strongly bright, dense regions block the light behind them. 0 = not at all. */
+  readonly radianceShadows: number;
+  /** How far light travels before fading, as a fraction of the screen's long side. */
+  readonly radianceReach: number;
+  /**
+   * Resolution of the light, 1 (fastest) to 5 (sharpest). About the READER'S
+   * device, like `calibrationVersion`, so it is deliberately not part of a
+   * world or a share link: a phone opening a desktop's link keeps its own.
+   */
+  readonly radianceQuality: number;
+
   // --- drawing (the Draw tool; the field itself arrives in Step 9) ---
   /** Airbrush gaussian sigma, in aspect-corrected canvas uv. */
   readonly drawSize: number;
@@ -417,6 +437,12 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   bloomThreshold: 0.2,
   bloomIntensity: 0.1,
   bloomRadius: 1.0,
+  radianceEnabled: false,
+  radianceIntensity: 1.0,
+  radianceShadows: 0.3,
+  radianceReach: 0.25,
+  // 256 texels on the long side: comfortably real-time on a phone.
+  radianceQuality: 2,
   drawSize: 0.01,
   drawPower: 2.5,
   // Out/Diverge -- index 0 in BRUSH_MODES. THE DEFAULT IN EVERY TOOL, and the
@@ -483,6 +509,11 @@ export const PREFERENCE_KINDS = {
   bloomThreshold: 'float',
   bloomIntensity: 'float',
   bloomRadius: 'float',
+  radianceEnabled: 'bool',
+  radianceIntensity: 'float',
+  radianceShadows: 'float',
+  radianceReach: 'float',
+  radianceQuality: 'int',
   drawSize: 'float',
   drawPower: 'float',
   // An INDEX into `BRUSH_MODES`, so 'int' -- the same reasoning as `mobileMode`
@@ -740,6 +771,11 @@ export type DisplayPreferences = Pick<
   | 'bloomThreshold'
   | 'bloomIntensity'
   | 'bloomRadius'
+  | 'radianceEnabled'
+  | 'radianceIntensity'
+  | 'radianceShadows'
+  | 'radianceReach'
+  | 'radianceQuality'
   | 'fieldOpacity'
 >;
 

@@ -5,6 +5,7 @@
  * The Camera hands over a linear HDR frame -- possibly the average of several
  * temporal samples -- and this module takes it the rest of the way:
  *
+ *     radiance     traced light from every particle (radiance cascades), linear
  *     bloom        wide glow around bright regions, added in linear space
  *     brightness   exposure, still linear
  *     tone curve   asinh, linear -> display
@@ -48,6 +49,7 @@ import {
 } from './assemblerUniforms.ts';
 
 import { Bloom } from './bloom.ts';
+import { RadianceCascades } from './radiance.ts';
 
 import frameAssemblySource from './shaders/frameAssembly.wgsl';
 
@@ -56,6 +58,7 @@ export class Assembler {
   private readonly targets: RenderTargets;
   private readonly outputFormat: GPUTextureFormat;
   readonly bloom: Bloom;
+  readonly radiance: RadianceCascades;
   readonly ripples = new TapRipples();
 
   private pipeline: GPURenderPipeline | null = null;
@@ -63,20 +66,17 @@ export class Assembler {
   private textureLayout: GPUBindGroupLayout | null = null;
   private uniformGroup: GPUBindGroup | null = null;
   /**
-   * Two variants, built on demand and kept: the bloom slot's texture identity
-   * flips between mip 0 and the dummy as the preference is toggled, and
-   * rebuilding per frame would allocate on every frame bloom is on.
+   * Texture groups, built on demand and kept, keyed by the views they bind.
+   * The bloom and radiance slots each flip between their real texture and the
+   * dummy as their preference is toggled, and the camera presents one of TWO
+   * source textures -- its HDR target when a frame has one sample, the
+   * accumulator when motion blur averages several (`Camera.direct`). Every
+   * view is stable for the life of the render targets, so this holds at most a
+   * handful of groups, and rebuilding per frame would allocate on every frame.
    */
-  private textureGroupBloomOff: GPUBindGroup | null = null;
-  private textureGroupBloomOn: GPUBindGroup | null = null;
-  /**
-   * The source view both groups above were built against. The camera presents
-   * one of TWO textures -- its HDR target when a frame has one sample, the
-   * accumulator when motion blur averages several (`Camera.direct`) -- so the
-   * source can change from one frame to the next, and a group built for the
-   * other one would present a stale picture.
-   */
-  private textureGroupSource: GPUTextureView | null = null;
+  private textureGroups = new Map<string, GPUBindGroup>();
+  private readonly viewIds = new WeakMap<GPUTextureView, number>();
+  private nextViewId = 1;
 
   private readonly uniforms: GPUBuffer;
   /** 1x1 stand-ins. See the class header. */
@@ -96,6 +96,7 @@ export class Assembler {
     // Shares the HDR chain's linear-clamp sampler: the tent filter reaches past
     // the edge, and repeat would wrap a bright edge's glow to the far side.
     this.bloom = new Bloom(device, targets.sampler);
+    this.radiance = new RadianceCascades(device);
 
     this.uniforms = device.createBuffer({
       label: 'FrameAssemblyUniforms',
@@ -154,6 +155,7 @@ export class Assembler {
     const [module] = await Promise.all([
       compileModule(device, 'frameAssembly.wgsl', frameAssemblySource),
       this.bloom.reload(),
+      this.radiance.reload(),
     ]);
     if (module === null) {
       this.pipeline = null;
@@ -173,6 +175,7 @@ export class Assembler {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
       ],
     });
 
@@ -203,14 +206,15 @@ export class Assembler {
     return {
       frameAssembly: this.pipeline !== null,
       ...this.bloom.pipelineStatus(),
+      ...this.radiance.pipelineStatus(),
     };
   }
 
   /** Drop bind groups that reference the render targets. Call after a resize. */
   invalidateTargets(): void {
-    this.textureGroupBloomOff = null;
-    this.textureGroupBloomOn = null;
+    this.textureGroups.clear();
     this.bloom.invalidate();
+    this.radiance.invalidate();
   }
 
   /**
@@ -231,9 +235,23 @@ export class Assembler {
     if (this.pipeline === null || this.textureLayout === null) return;
     if (this.uniformGroup === null || source === null) return;
 
-    // Bloom runs FIRST and into its own targets, so it must be recorded before
-    // the output pass -- and, being lazy, it allocates nothing until the first
-    // frame the preference is actually on.
+    // Radiance and bloom run FIRST and into their own targets, so they must be
+    // recorded before the output pass -- and, being lazy, neither allocates
+    // anything until the first frame its preference is actually on. Both read
+    // the same untouched source: radiance traces the particles' own light, not
+    // their glow.
+    let radianceView: GPUTextureView | null = null;
+    if (prefs.radianceEnabled && prefs.radianceIntensity > 0.0) {
+      const size = this.targets.size;
+      if (size !== null) {
+        radianceView = this.radiance.process(encoder, source, size, {
+          reach: prefs.radianceReach,
+          shadows: prefs.radianceShadows,
+          quality: prefs.radianceQuality,
+        });
+      }
+    }
+
     let bloomView: GPUTextureView | null = null;
     if (prefs.bloomEnabled && prefs.bloomIntensity > 0.0) {
       const size = this.targets.size;
@@ -261,10 +279,11 @@ export class Assembler {
         // here by identity, so no caller has to know which one it handed over.
         source === this.targets.hdr,
         this.ripples,
+        radianceView !== null,
       ),
     );
 
-    const textures = this.ensureTextureGroup(source, bloomView);
+    const textures = this.ensureTextureGroup(source, bloomView, radianceView);
 
     const pass = encoder.beginRenderPass({
       label: 'frame-assembly',
@@ -286,20 +305,28 @@ export class Assembler {
   }
 
   /**
-   * The texture group for this frame's bloom state.
+   * The texture group for this frame's source, bloom and radiance.
    *
-   * Two variants rather than one rebuilt per frame: the bloom slot alternates
-   * between mip 0 and the 1x1 dummy, and both are stable for the life of the
-   * render targets. `bloomView` of null means the chain did not run -- either
-   * the preference is off or its shaders failed to compile -- and the uniform's
-   * intensity is zero to match, so the dummy is bound but never sampled.
+   * A null `bloomView` or `radianceView` means that chain did not run -- its
+   * preference is off or its shaders failed to compile -- and the uniform's
+   * intensity is zero to match, so the dummy bound in its place is never
+   * sampled.
    */
   private ensureTextureGroup(
     source: GPUTextureView,
     bloomView: GPUTextureView | null,
+    radianceView: GPUTextureView | null,
   ): GPUBindGroup {
-    const build = (bloom: GPUTextureView): GPUBindGroup =>
-      this.device.createBindGroup({
+    const bloom = bloomView ?? this.dummyHdrView;
+    const light = radianceView ?? this.dummyHdrView;
+    const key = [source, bloom, light, this.strafeFieldView].map((v) => this.idOf(v)).join(':');
+    let group = this.textureGroups.get(key);
+    if (group === undefined) {
+      // A resize or a quality change retires old views for good; dropping
+      // everything then keeps the map from collecting groups that point at
+      // destroyed textures.
+      if (this.textureGroups.size >= 8) this.textureGroups.clear();
+      group = this.device.createBindGroup({
         label: 'frame-assembly-textures',
         layout: this.textureLayout!,
         entries: [
@@ -307,24 +334,27 @@ export class Assembler {
           { binding: 1, resource: bloom },
           { binding: 2, resource: this.strafeFieldView },
           { binding: 3, resource: this.targets.sampler },
+          { binding: 4, resource: light },
         ],
       });
+      this.textureGroups.set(key, group);
+    }
+    return group;
+  }
 
-    if (source !== this.textureGroupSource) {
-      this.textureGroupBloomOff = null;
-      this.textureGroupBloomOn = null;
-      this.textureGroupSource = source;
+  /** A stable small id per view, for the group cache's key. */
+  private idOf(view: GPUTextureView): number {
+    let id = this.viewIds.get(view);
+    if (id === undefined) {
+      id = this.nextViewId++;
+      this.viewIds.set(view, id);
     }
-    if (bloomView === null) {
-      this.textureGroupBloomOff ??= build(this.dummyHdrView);
-      return this.textureGroupBloomOff;
-    }
-    this.textureGroupBloomOn ??= build(bloomView);
-    return this.textureGroupBloomOn;
+    return id;
   }
 
   destroy(): void {
     this.uniforms.destroy();
     this.bloom.destroy();
+    this.radiance.destroy();
   }
 }

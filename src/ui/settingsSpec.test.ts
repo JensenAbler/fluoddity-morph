@@ -145,6 +145,12 @@ test('the registry has the same 35 entries the desktop does, plus the web-only o
     // No desktop equivalent: it only means anything between configs, which
     // sand runs together and the desktop never did.
     'trailWeight',
+    // No desktop equivalent: radiance cascades were added here.
+    'radianceEnabled',
+    'radianceIntensity',
+    'radianceShadows',
+    'radianceReach',
+    'radianceQuality',
   ];
   const ported = SETTINGS.filter((s) => !WEB_ONLY.includes(s.field));
   assert.equal(ported.length, 35);

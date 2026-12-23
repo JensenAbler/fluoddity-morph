@@ -40,6 +40,10 @@ const SHADERS = [
   'frameAssembly.wgsl',
   'bloomDownsample.wgsl',
   'bloomUpsample.wgsl',
+  'radianceScene.wgsl',
+  'radianceMip.wgsl',
+  'radianceCascade.wgsl',
+  'radianceIntegrate.wgsl',
 ] as const;
 
 test('every assembler shader expands with its includes resolved', () => {
@@ -193,7 +197,7 @@ test('every texture read uses textureSampleLevel', () => {
       'non-uniform control flow',
   );
   assert.equal(
-    [...source.matchAll(/textureSampleLevel\s*\(/g)].length,
+    [...source.matchAll(/textureSampleLevel\s*\(/g)].length - 1, // radiance
     3,
     'expected exactly three texture reads: source, bloom, strafe field',
   );
@@ -264,4 +268,24 @@ test('bloom is composited BEFORE brightness and the curve', () => {
   assert.ok(bloom > 0 && brightness > 0 && curve > 0);
   assert.ok(bloom < brightness, 'bloom must be added before brightness');
   assert.ok(brightness < curve, 'brightness must be applied before the tone curve');
+});
+
+test('radiance is added before brightness and the curve, unflipped', () => {
+  // Light, like bloom, is energy: it has to be added while values are still
+  // linear. And the cascades index the source by texel, so their light shares
+  // the source's orientation -- it must be read at `source_uv` with no flip.
+  const source = stripComments(expand('frameAssembly.wgsl'));
+  const add = source.indexOf('radiance_tex');
+  const read = source.indexOf('textureSampleLevel(radiance_tex', add + 1);
+  assert.ok(read > 0, 'frameAssembly.wgsl must sample radiance_tex');
+  assert.ok(read < source.indexOf('color *= u.tone.y'), 'radiance must come before exposure');
+  assert.match(source, /textureSampleLevel\(radiance_tex, tex_sampler, source_uv, 0\.0\)/);
+});
+
+test('every radiance pass indexes by fragment position, not by quad uv', () => {
+  for (const name of ['radianceScene.wgsl', 'radianceMip.wgsl', 'radianceCascade.wgsl', 'radianceIntegrate.wgsl']) {
+    const source = stripComments(expand(name));
+    assert.match(source, /in\.clip\.xy/, `${name} must use the fragment position`);
+    assert.ok(!/in\.uv/.test(source), `${name} must not read fullscreen_vs's uv`);
+  }
 });

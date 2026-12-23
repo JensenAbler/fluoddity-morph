@@ -44,7 +44,8 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  *   crop       : vec4f  (16)  offset 80   xy half-extent  z enable  w dim
  *   capture    : vec4f  (16)  offset 96   xy uv scale  zw uv offset
  *   line       : vec4f  (16)  offset 112  xy anchor  zw cursor (canvas uv)
- *   sphere     : vec4f  (16)  offset 128  x midtone lift, yzw reserved
+ *   sphere     : vec4f  (16)  offset 128  x midtone lift  y radiance intensity
+ *                                         zw reserved
  *   ripples    : vec4f × 3    offset 144  xy tap (Y up), z radius, w envelope
  *
  * The lane at 80 was reserved for Step 9's field state and Step 10's reticle
@@ -284,6 +285,7 @@ export function packFrameAssemblyUniforms(
   overlays: OverlayState,
   sourceFlipped = false,
   ripples?: TapRipples,
+  radianceAvailable = false,
 ): ArrayBuffer {
   const buffer = new ArrayBuffer(FRAME_ASSEMBLY_UNIFORM_SIZE);
   const f32 = new Float32Array(buffer);
@@ -377,6 +379,12 @@ export function packFrameAssemblyUniforms(
   f32[26] = capture.offset[0];
   f32[27] = capture.offset[1];
   ripples?.pack(f32);
+
+  // sphere.y: radiance intensity. The light texture exists only on frames the
+  // cascades ran (`radianceAvailable`), and the zero otherwise is what keeps
+  // the 1x1 placeholder bound in its slot from ever being sampled.
+  const radianceOn = prefs.radianceEnabled && prefs.radianceIntensity > 0.0 && radianceAvailable;
+  f32[33] = radianceOn ? prefs.radianceIntensity : 0.0;
 
   return buffer;
 }

@@ -40,6 +40,7 @@ import {
   hasProposedSettings,
   loadLinkSettings,
   numericProposal,
+  withRadiance,
   parseUrlOptions,
   sharedNameFor,
   withSharedName,
@@ -357,4 +358,45 @@ test('a whole link parses end to end', () => {
   assert.equal(settings.cameraMode, 'trail');
   // `?preset` is not this module's business and must pass through untouched.
   assert.equal('preset' in settings, false);
+});
+
+// -- radiance ---------------------------------------------------------------
+
+test('radiance rides in a link only when the sender has it on', () => {
+  const off = withRadiance('?name=Shared-Tangle', DEFAULT_PREFERENCES);
+  assert.equal(off, '?name=Shared-Tangle', 'off leaves the link exactly as before');
+
+  const on = new URLSearchParams(
+    withRadiance('?name=Shared-Tangle&radiance=0', {
+      ...DEFAULT_PREFERENCES,
+      radianceEnabled: true,
+      radianceIntensity: 1.5,
+      radianceShadows: 0.8,
+      radianceReach: 0.4,
+    }),
+  );
+  assert.deepEqual(on.getAll('radiance'), ['1'], 'replaced, never stacked');
+  assert.equal(on.get('radianceIntensity'), '1.5');
+  assert.equal(on.get('radianceShadows'), '0.8');
+  assert.equal(on.get('radianceReach'), '0.4');
+  assert.equal(on.get('radianceQuality'), null, 'quality belongs to the reader');
+});
+
+test('a radiance link parses back into a proposal the dialog can show', () => {
+  const { settings } = parseUrlOptions(
+    '?radiance=1&radianceIntensity=1.5&radianceShadows=0.8&radianceReach=0.4',
+  );
+  assert.equal(settings.radianceEnabled, true);
+  assert.equal(settings.radianceIntensity, 1.5);
+  const rows = describeChanges(settings, DEFAULT_PREFERENCES, 'particles');
+  const keys = rows.map((r) => r.key);
+  assert.ok(keys.includes('radianceEnabled'));
+  assert.ok(keys.includes('radianceIntensity'));
+  assert.equal(numericProposal(settings, 'radianceEnabled'), true);
+});
+
+test('a link with no radiance proposes nothing about it', () => {
+  const { settings } = parseUrlOptions('?brightness=0.9478260869565217&tonemapSoftness=2.39');
+  assert.equal(settings.radianceEnabled, undefined);
+  assert.equal(settings.radianceIntensity, undefined);
 });

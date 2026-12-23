@@ -908,6 +908,67 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Display',
     revealsOn: 'bloomEnabled',
   }),
+  setting({
+    field: 'radianceEnabled',
+    label: 'Radiance Cascades',
+    tier: BASIC,
+    source: PREFS,
+    kind: BOOL,
+    help:
+      'Global illumination: every particle lights its surroundings, and bright, ' +
+      'dense regions cast shadows. Traced with radiance cascades.',
+    group: 'Display',
+  }),
+  setting({
+    field: 'radianceIntensity',
+    label: 'Radiance Intensity',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
+    help: 'How much of the traced light is added to the picture',
+    group: 'Display',
+    revealsOn: 'radianceEnabled',
+  }),
+  setting({
+    field: 'radianceShadows',
+    label: 'Radiance Shadows',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 2.0,
+    help: 'How strongly bright, dense regions block the light behind them',
+    group: 'Display',
+    revealsOn: 'radianceEnabled',
+  }),
+  setting({
+    field: 'radianceReach',
+    label: 'Radiance Reach',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.02,
+    hi: 1.0,
+    help: 'How far light travels before it fades, as a fraction of the screen',
+    group: 'Display',
+    revealsOn: 'radianceEnabled',
+  }),
+  setting({
+    field: 'radianceQuality',
+    label: 'Radiance Quality',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: INT,
+    lo: 1,
+    hi: 5,
+    help:
+      'Resolution of the light: 1 is fastest, 5 is sharpest. Stays with this ' +
+      'device rather than travelling in links.',
+    group: 'Display',
+    revealsOn: 'radianceEnabled',
+  }),
 
   // ================= PREFERENCES: Behavior =================
   // DECLARED LAST ON PURPOSE. `grouped()` emits groups in the order their first

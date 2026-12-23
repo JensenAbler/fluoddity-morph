@@ -79,6 +79,11 @@ export interface ProposedSettings {
   readonly brightness?: number;
   readonly tonemapSoftness?: number;
   readonly cameraMode?: CameraMode;
+  /** Radiance cascades on or off, and how they look. See `withRadiance`. */
+  readonly radianceEnabled?: boolean;
+  readonly radianceIntensity?: number;
+  readonly radianceShadows?: number;
+  readonly radianceReach?: number;
 }
 
 /** Everything a URL asked for, after parsing. */
@@ -104,6 +109,9 @@ const NUMERIC_FIELDS = [
   'canvasAspect',
   'brightness',
   'tonemapSoftness',
+  'radianceIntensity',
+  'radianceShadows',
+  'radianceReach',
 ] as const satisfies readonly (keyof Preferences)[];
 
 type NumericField = (typeof NUMERIC_FIELDS)[number];
@@ -371,6 +379,9 @@ export function parseUrlOptions(search: string): UrlOptions {
   const trailMap = booleanParam(params.get('trailmap'));
   if (trailMap !== null) settings.cameraMode = trailMap ? 'trail' : 'particles';
 
+  const radiance = booleanParam(params.get(RADIANCE_PARAM));
+  if (radiance !== null) settings.radianceEnabled = radiance;
+
   return { splash, name, settings };
 }
 
@@ -385,9 +396,48 @@ export function parseUrlOptions(search: string): UrlOptions {
 export function numericProposal(
   settings: ProposedSettings,
   key: keyof ProposedSettings,
-): number | undefined {
+): number | boolean | undefined {
   if (key === 'cameraMode') return undefined;
   return settings[key];
+}
+
+/** The switch half of a link's radiance: `?radiance=1`. */
+export const RADIANCE_PARAM = 'radiance';
+
+/**
+ * `search` with the sender's radiance cascades written in, or taken out.
+ *
+ * **AUTOMATIC, unlike the Link tab's ticked boxes.** Radiance is part of how
+ * the piece LOOKS, the way fluoddity.com's light settings ride in its links,
+ * so a link copied with it on carries it on, with its intensity, shadows and
+ * reach. Off writes nothing at all, so a link from someone who never turned
+ * it on is exactly the link this build produced before radiance existed, and
+ * a recipient's own choice is left alone. Quality never travels: it is about
+ * the reader's device, not the piece.
+ *
+ * The recipient is still ASKED, by the same dialog as every other proposed
+ * setting -- see the header on why a link only proposes. Every radiance
+ * parameter already in `search` is replaced, so re-sharing cannot stack them.
+ */
+export function withRadiance(
+  search: string,
+  prefs: Pick<
+    Preferences,
+    'radianceEnabled' | 'radianceIntensity' | 'radianceShadows' | 'radianceReach'
+  >,
+): string {
+  const params = new URLSearchParams(search);
+  for (const key of [RADIANCE_PARAM, 'radianceIntensity', 'radianceShadows', 'radianceReach']) {
+    params.delete(key);
+  }
+  if (prefs.radianceEnabled) {
+    params.set(RADIANCE_PARAM, '1');
+    params.set('radianceIntensity', String(prefs.radianceIntensity));
+    params.set('radianceShadows', String(prefs.radianceShadows));
+    params.set('radianceReach', String(prefs.radianceReach));
+  }
+  const query = params.toString();
+  return query === '' ? '' : `?${query}`;
 }
 
 /**
@@ -563,6 +613,18 @@ export function describeChanges(
       label: settingFor(PREFS, field)?.label ?? field,
       from: formatNumber(existing),
       to: formatNumber(proposed),
+    });
+  }
+
+  if (
+    settings.radianceEnabled !== undefined
+    && settings.radianceEnabled !== current.radianceEnabled
+  ) {
+    rows.push({
+      key: 'radianceEnabled',
+      label: settingFor(PREFS, 'radianceEnabled')?.label ?? 'Radiance Cascades',
+      from: current.radianceEnabled ? 'On' : 'Off',
+      to: settings.radianceEnabled ? 'On' : 'Off',
     });
   }
 
