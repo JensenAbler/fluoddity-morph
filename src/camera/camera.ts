@@ -158,6 +158,8 @@ export class Camera {
   private dotLayout: GPUBindGroupLayout | null = null;
   private dotGroups = new WeakMap<GPUTextureView, GPUBindGroup>();
   private readonly dotUniforms: GPUBuffer;
+  private tapPipeline: GPUComputePipeline | null = null;
+  private readonly tapUniforms: GPUBuffer;
   private depthTarget: GPUTexture | null = null;
   private depthView: GPUTextureView | null = null;
   private particleLayout: GPUBindGroupLayout | null = null;
@@ -237,6 +239,9 @@ export class Camera {
       size: CAMERA_VIEW_UNIFORM_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    this.tapUniforms = device.createBuffer({
+      label: 'tap circles', size: 16 * 9, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
     this.dotUniforms = device.createBuffer({
       label: 'DotSettings', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
@@ -297,6 +302,9 @@ export class Camera {
     ]);
     this.buildTrail(module);
     this.buildParticles(brushModule);
+    this.tapPipeline = brushModule && this.device.createComputePipeline({
+      label: 'tap cohorts', layout: 'auto', compute: { module: brushModule, entryPoint: 'tap_cohorts' },
+    });
     this.buildAccumulate(accumModule);
   }
 
@@ -694,6 +702,33 @@ export class Camera {
     pass.end();
   }
 
+  /** Run only for accepted live taps. The render pipeline keeps its own
+   * read-only entity binding. This pass writes just the cohort ID. */
+  markTaps(encoder: GPUCommandEncoder, frame: CameraFrame,
+    seeds: readonly { x: number; y: number; id: number }[]): void {
+    const pipeline = this.tapPipeline;
+    if (!pipeline || !seeds.length) return;
+    const depth = this.state.sphere.spherical && !this.state.usesTrailMap(frame.particlesOnly);
+    const data = new Float32Array(36);
+    const [w, h] = frame.windowSize;
+    data.set([seeds.length, Number(depth), Math.min(.13, .20 * Math.min(w, h) / Math.sqrt(w * h))]);
+    seeds.forEach(({ x, y, id }, i) => data.set([2 * x - 1, 1 - 2 * y, id], 4 + 4 * i));
+    this.device.queue.writeBuffer(this.tapUniforms, 0, data);
+    const groups: GPUBindingResource[][] = [
+      [{ buffer: this.camBrushUniforms }],
+      [{ buffer: this.dotUniforms }, frame.canvas, this.canvasSampler],
+      [{ buffer: this.tapUniforms }, { buffer: frame.entities }],
+    ];
+    const pass = encoder.beginComputePass({ label: 'tap cohorts' });
+    pass.setPipeline(pipeline);
+    groups.forEach((resources, i) => pass.setBindGroup(i, this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(i),
+      entries: resources.map((resource, binding) => ({ binding, resource })),
+    })));
+    pass.dispatchWorkgroups(Math.ceil(frame.entityCount / 128));
+    pass.end();
+  }
+
   private renderParticles(
     encoder: GPUCommandEncoder,
     target: GPUTextureView,
@@ -811,6 +846,7 @@ export class Camera {
 
   destroy(): void {
     this.releaseDepth();
+    this.tapUniforms.destroy();
     this.dotUniforms.destroy();
     this.viewUniforms.destroy();
     this.camBrushUniforms.destroy();

@@ -1050,7 +1050,7 @@ export class Orchestrator implements CommandBus {
     // holds the evolution where it is. Null = motion is not in charge.
     const frameDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
     this.playbackHold.advance(frameDt, Math.max(1, Math.trunc(this.prefs.physicsSteps)),
-      !this.paused && this.recorder === null && !this.letters.system);
+      !this.paused && this.recorder === null && !this.letters.system, input.dt);
     if (!this.paused) this.camera.state.sphere.advance(frameDt);
     const motionRate = this.paused ? null : (this.webcam?.stepEvolveRate(frameDt) ?? null);
     this.lastMotionRate = motionRate;
@@ -1078,7 +1078,7 @@ export class Orchestrator implements CommandBus {
       }
       this.evolver.setIncomingSpeeds(this.probesEnabled
         ? this.temperatureProbe?.motionStarts(performance.now(), this.system.sqrtWorldSize) : undefined);
-      const next = this.evolver.step(dt, this.playbackHold.pathRate);
+      const next = this.evolver.step(dt, this.playbackHold.pathRateFor(this.evolver.settings.strideSeconds));
       if (next !== null) this.setProject(next);
     }
     if (this.drift.running && !this.paused) {
@@ -1168,6 +1168,7 @@ export class Orchestrator implements CommandBus {
     // camera must see the simulation mid-advance rather than only at the end.
     const letterSystem = this.letters.system;
     const visible = letterSystem ?? this.system;
+    const taps = !letterSystem && !this.paused ? this.system.prepareTaps(frameDt) : null;
     // Switch in place. The same buffers now hold chart positions and local
     // tangent components, so particle identities, trails and age survive.
     visible.spherical = this.camera.state.sphere.spherical;
@@ -1285,6 +1286,7 @@ export class Orchestrator implements CommandBus {
 
     beginTimedFrame();
     const encoder = this.device.createCommandEncoder({ label: 'frame' });
+    if (taps) this.camera.markTaps(encoder, frameState, taps);
     // Capture before physics can deposit a single trail from the new pull.
     if (snapshot && core) this.birthTrail!.capture(encoder, this.system.currentCanvasTextureObject(),
       this.camera.state, wrapBirth, trail => core.follow(trail));
@@ -1581,6 +1583,7 @@ export class Orchestrator implements CommandBus {
         steps: this.system.physicsSteps,
         transition: this.evolver.transition,
         hold: this.playbackHold.amount,
+        ascent: this.playbackHold.ascent,
         glow: this.pictureProbe?.value.glow,
         cohorts: config.cohorts,
         dt: frameDt,
@@ -2908,6 +2911,7 @@ export class Orchestrator implements CommandBus {
    */
   private resetForConfig(): void {
     this.clearHighlight();
+    this.system.clearTaps();
     if (RESET_ON_CONFIG_LOAD) this.system.reset();
   }
 
@@ -4722,8 +4726,9 @@ export class Orchestrator implements CommandBus {
   }
 
   /** Tap location in window fractions, measured from the upper left. */
-  ripple(x: number, y: number): void {
+  ripple(x: number, y: number, mutate = true): void {
     this.assembler.ripples.tap(x, y);
+    if (mutate && !this.paused && !this.letters.system && !this.recorder) this.system.queueTap(x, y);
   }
 
   get showingTrailMap(): boolean {

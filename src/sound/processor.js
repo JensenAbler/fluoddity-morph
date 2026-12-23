@@ -324,6 +324,46 @@ class Arpeggio {
   }
 }
 
+// Shepard–Risset glissando. Four octaves glide through a fixed register.
+// The Hann window has zero gain and slope where each partial wraps from
+// 1360 to 85 Hz. The other three keep climbing, with continuous phase.
+class Shepard {
+  constructor() {
+    this.phase = new Float64Array(4);
+    this.step = new Float64Array(4);
+    this.weight = new Float64Array(4);
+    this.octave = 0;
+    this.amount = 0;
+    this.target = 0;
+  }
+
+  tune(dt, hz, heard) {
+    const was = this.amount;
+    this.amount += (heard * this.target - was) * (1 - Math.exp(-dt / .08));
+    if (this.amount < .0001) { this.amount = 0; return false; }
+    // Match the lifted note on entry. A later change of creature must
+    // never restart the climb or change the phase of a sounding partial.
+    if (!was) this.octave = Math.log2(Math.max(1, hz) / 85) % 1 + 1;
+    this.octave = (this.octave + dt * (.125 + .125 * this.amount)) % 4;
+    for (let k = 0; k < 4; k++) {
+      const p = (this.octave + k) % 4;
+      this.step[k] = 85 * 2 ** p / sampleRate;
+      this.weight[k] = .5 - .5 * sine(.25 + p * .25);
+    }
+    return true;
+  }
+
+  run() {
+    let sum = 0;
+    for (let k = 0; k < 4; k++) {
+      const p = this.phase[k] + this.step[k];
+      this.phase[k] = p >= 1 ? p - 1 : p;
+      sum += this.weight[k] * sine(p);
+    }
+    return sum * this.amount * .55;
+  }
+}
+
 // --- Field recordings -------------------------------------------------------
 // Decoded on the page at the output sample rate and transferred once. Each
 // player reads a phrase from one of two real takes. Movement changes the
@@ -445,6 +485,7 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadFade = 1; this.cutoff = 1000; this.cutoffTo = 1000;
     this.leadL = new Filter(); this.leadR = new Filter();
     this.arp = new Arpeggio();
+    this.hold = 0; this.shepard = new Shepard();
     this.grainPhase = 0; this.grainAge = 1; this.grainStep = 0;
     this.grainL = 0; this.grainR = 0; this.rising = false;
     this.swell = 0; this.impulse = 0;
@@ -472,13 +513,21 @@ class Soundscape extends AudioWorkletProcessor {
     this.materials.target = m.nature ?? null;
     const lead = m.lead;
     if (!this.leadHz) this.leadHz = lead.hz;
-    // A perfect fifth for a full press, tapering in the upper register.
-    // Keep the fifth harmonic of the lead below 2.6 kHz.
-    const bend = Math.min(1.5, 465 / lead.hz);
-    const rise = bend ** (m.hold ?? 0);
-    this.leadTo = lead.hz * rise;
-    // Lift the octave run with the held note without folding it back down.
-    this.arp.ceiling = (lead.arp?.ceiling ?? 440) * rise;
+    // Keep the high-water mark through retuning and arrivals. A low
+    // root can rise farther than a fifth. On release, ease the remaining
+    // interval back to the evolving root, including after a partial lift.
+    const hold = Math.max(0, Math.min(1, m.hold ?? 0));
+    if (!hold) this.leadTo = lead.hz;
+    else if (hold < this.hold) {
+      this.leadTo *= (lead.hz / this.leadTo) ** (1 - hold / this.hold);
+    } else {
+      const top = Math.min(465, Math.max(165, lead.hz * 1.5));
+      this.leadTo = Math.max(this.leadTo, lead.hz * (top / lead.hz) ** hold);
+    }
+    this.hold = hold;
+    this.shepard.target = Math.max(0, Math.min(hold, m.ascent ?? 0));
+    // Lift the octave run too. Keep its fifth harmonic below 2.6 kHz.
+    this.arp.ceiling = Math.min(500, (lead.arp?.ceiling ?? 440) * 1.5 ** hold);
     this.cutoffTo = lead.cutoff;
     this.leadLevel = lead.level;
     this.arp.control = lead.arp;
@@ -570,6 +619,7 @@ class Soundscape extends AudioWorkletProcessor {
     const support = Math.max(0, Math.min(1, (Math.sqrt(this.accompaniment) - .00065) / .00835));
     const gain = heard * this.leadLevel * .106 * support * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
     const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
+    const climbing = this.shepard.tune(dt, this.leadHz, heard);
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
     const materials = this.materials;
@@ -663,6 +713,12 @@ class Soundscape extends AudioWorkletProcessor {
       kl *= BACKGROUND; kr *= BACKGROUND;
       sl = sl * BACKGROUND + x * 0.14; sr = sr * BACKGROUND + y * 0.14;
 
+      // The rise follows the same quiet-scene gate. Keep it out of the
+      // accompaniment meter so the synth cannot sustain itself.
+      if (climbing) {
+        const lift = this.shepard.run() * this.leadGain;
+        l += lift; r += lift; sl += lift * .18; sr += lift * .18;
+      }
       if (gate > 0) {
         const level = gate * this.leadGain * .88;
         const ax = waveAt(old, next, fade, arp.phase, 0) * level;

@@ -151,20 +151,21 @@ fn asinh_f32(x: f32) -> f32 {
     return log(x + sqrt(x * x + 1.0));
 }
 
-// A compact travelling pulse. The motion changes sign behind the crest
-// before the image returns to its original coordinates. Only existing light
-// carries the wave. On a dark background there is no painted circle.
+// A broad outward kick, a narrower recoil and a second glint in its wake.
+// The glow scales existing particle light so the dark field stays dark.
 fn ripple_at(p: vec2f, radius: f32, strength: f32) -> vec3f {
     let r = length(p);
-    let phase = (r - radius) / (0.064 + radius * 0.015);
-    if (phase < -2.4 || phase > 1.0) { return vec3f(0.0); }
+    let phase = (r - radius) / (0.078 + 0.012 * radius);
+    if (phase < -3.0 || phase > 1.0) { return vec3f(0.0); }
     let front = 1.0 - smoothstep(0.0, 1.0, abs(phase));
-    let wake = 1.0 - smoothstep(0.0, 1.3, abs(phase + 1.1));
-    let normal = p / max(r, 0.018);
+    let wake = 1.0 - smoothstep(0.0, 0.90, abs(phase + 1.12));
+    let echo = 1.0 - smoothstep(0.0, 0.76, abs(phase + 2.24));
+    // Soften the origin as the wave leaves the fingertip.
+    let normal = p / max(r, 0.056);
     let tangent = vec2f(-normal.y, normal.x);
-    let shift = 0.009 * (front - 0.55 * wake) * normal
-              + 0.004 * (wake - 0.5 * front) * tangent;
-    let light = 1.9 * front * front + 0.54 * wake;
+    let shift = 0.031 * (front - 0.36 * wake + 0.13 * echo) * normal
+              + 0.006 * (wake - 0.5 * front) * tangent;
+    let light = 3.4 * front * front + 0.26 * wake + 0.95 * echo * echo;
     return vec3f(shift, light) * strength;
 }
 
@@ -204,7 +205,9 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
             if (tap.w == 0.0) { break; }
             wave += ripple_at((uv - tap.xy) * metric, tap.z, tap.w);
         }
-        wave = vec3f(wave.xy / metric, min(2.3, wave.z));
+        // Limit coincident taps in the same aspect-corrected space.
+        let shift = wave.xy * (0.038 / max(0.038, length(wave.xy)));
+        wave = vec3f(shift / metric, min(4.2, wave.z));
     }
     let sample_uv = uv - wave.xy;
     let source_uv = select(sample_uv, vec2f(sample_uv.x, 1.0 - sample_uv.y), source_flipped());

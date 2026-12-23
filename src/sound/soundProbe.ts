@@ -171,7 +171,7 @@ export class SoundProbe {
         layout: this.pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: system.entityBufferForSand() } },
-          { binding: 1, resource: { buffer: system.configBufferForSound() } },
+          { binding: 1, resource: system.configBufferForSound() },
           { binding: 2, resource: system.currentCanvasTexture() },
           { binding: 3, resource: { buffer: this.uniform } },
           { binding: 4, resource: { buffer: this.output } },

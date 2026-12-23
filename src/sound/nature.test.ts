@@ -33,7 +33,8 @@ async function render(rate: number, loaded = true) {
 
   // Silent neural and lead voices isolate each material at the final output.
   // A null control simulates lost readings. Undefined is an older sender.
-  return (seconds: number, nature?: Float32Array | null, tone = false, hold = 0) => {
+  return (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110) => {
+    lead.hz = hz;
     if (tone) {
       lead.level = 1;
       for (let i = 0; i < wave.length; i++) wave[i] = Math.cos(2 * Math.PI * i / 256);
@@ -41,7 +42,7 @@ async function render(rate: number, loaded = true) {
     const blocks = Math.ceil(rate * seconds / 128);
     let l = 0, r = 0, diff = 0, prev = 0, peak = 0, samples = 0;
     for (let b = 0; b < blocks; b++) {
-      if (nature !== null && b % 17 === 0) machine.port.onmessage({ data: { ...message, nature, hold } });
+      if (nature !== null && b % 17 === 0) machine.port.onmessage({ data: { ...message, nature, hold, ascent } });
       machine.process(null, [[left, right]]);
       for (let k = 0; k < left.length; k++) {
         const x = left[k]!, y = right[k]!;
@@ -53,7 +54,13 @@ async function render(rate: number, loaded = true) {
       }
     }
     assert.ok(peak <= .801, `invalid output peak ${peak}`);
-    return { rms: Math.sqrt((l + r) / (2 * samples)), rightShare: r / (l + r), brightness: diff / l, hz: (machine as unknown as { leadHz: number }).leadHz };
+    const { leadHz, shepard } = machine as unknown as {
+      leadHz: number; shepard: { amount: number; step: Float64Array; weight: Float64Array };
+    };
+    return {
+      rms: Math.sqrt((l + r) / (2 * samples)), rightShare: r / (l + r), brightness: diff / l, hz: leadHz,
+      ascent: shepard.amount, partials: Array.from(shepard.step, x => x * rate), weights: Array.from(shepard.weight),
+    };
   };
 }
 
@@ -104,4 +111,39 @@ test('missing recordings add no imitation sounds and a hold lifts only the live 
   assert.ok(Math.abs(play(1, c, true).hz - 110) < .1);
   assert.ok(Math.abs(play(1, c, true, 1).hz - 165) < .1);
   assert.ok(Math.abs(play(1, c, true).hz - 110) < .1);
+});
+
+test('holding keeps a high note across root changes and glides to the new root on release', async () => {
+  const play = await render(48000, false);
+  const c = new Float32Array([0, 0, 0, 0, 0, 1, 1, 1]);
+  assert.ok(Math.abs(play(1, c, true, 1, 0, 180).hz - 270) < .1);
+  const low = play(2, c, true, 1, 1, 65);
+  assert.ok(Math.abs(low.hz - 270) < .1);
+  assert.ok(low.rms < .005, 'the ascent cannot sustain itself in a quiet scene');
+  const half = play(1, c, true, .5, .5, 65);
+  assert.ok(Math.abs(half.hz - Math.sqrt(65 * 270)) < .1);
+  const released = play(1, c, true, 0, 0, 65);
+  assert.ok(Math.abs(released.hz - 65) < .1 && released.ascent === 0);
+});
+
+test('Shepard octaves keep rising through a wrap and fade on stale input', async () => {
+  const play = await render(44100);
+  const c = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+  const a = play(1, c, true, 1, 1);
+  const b = play(2, c, true, 1, 1);
+  const d = play(2, c, true, 1, 1);
+  for (const x of [a, b, d]) {
+    assert.ok(x.ascent > .99);
+    assert.ok(Math.abs(x.weights.reduce((s, w) => s + w * w, 0) - 1.5) < .001);
+    assert.ok(x.partials.every(hz => hz >= 85 && hz < 1360));
+  }
+  let wraps = 0;
+  for (let i = 0; i < 4; i++) {
+    const ratio = d.partials[i]! / a.partials[i]!;
+    if (ratio < 1) wraps++;
+    assert.ok(Math.abs((ratio < 1 ? 16 * ratio : ratio) - 2) < .005);
+  }
+  assert.equal(wraps, 1);
+  const tail = play(3, null);
+  assert.ok(tail.ascent === 0 && tail.rms < .002);
 });

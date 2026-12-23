@@ -24,18 +24,18 @@ test('a short tap, a drag and an interrupted hold leave no boost', () => {
 
 test('one hold smoothly lifts both clocks and returns without overriding the chosen rate', () => {
   assert.equal(new Evolver().settings.strideSeconds, 75);
-  for (const base of [1, 2, 4, 5, 8]) {
+  for (const base of [1, 2, 4, 5, 8, 12, 18]) {
     const h = new PlaybackHold();
     h.press(1, 0, 0);
     let last = 0;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 165; i++) {
       h.advance(1 / 60, base, true);
-      assert.ok(h.steps(base) >= base && h.steps(base) <= Math.max(5, base));
+      assert.ok(h.steps(base) >= base && h.steps(base) <= Math.max(12, base));
       assert.ok(h.amount >= last && h.amount - last < .02);
       last = h.amount;
     }
-    assert.equal(h.pathRate, 5);
-    assert.equal(h.steps(base), Math.max(base, 5));
+    assert.ok(h.pathRate > 12);
+    assert.equal(h.steps(base), Math.max(base, 12));
     h.release();
     for (let i = 0; i < 180; i++) {
       h.advance(1 / 60, base, true);
@@ -45,6 +45,73 @@ test('one hold smoothly lifts both clocks and returns without overriding the cho
     assert.equal(h.pathRate, 1);
     assert.equal(h.steps(base), base);
   }
+});
+
+test('healthy displays reach the ceiling, then accelerate through the path alone', () => {
+  for (const fps of [30, 60, 120]) {
+    const h = new PlaybackHold();
+    h.press(1, 0, 0);
+    for (let i = 0; i < 3 * fps; ++i) h.advance(1 / fps, 1, true);
+    const first = h.pathRate;
+    assert.ok(first > 12 && h.ascent > 0 && h.ascent < 1);
+    for (let i = 0; i < 30 * fps; ++i) {
+      h.advance(1 / fps, 1, true);
+      assert.equal(h.steps(1), 12);
+      assert.equal(h.amount, 1);
+    }
+    assert.equal(h.ascent, 1);
+    assert.ok(h.pathRate > first && h.pathRate < 50);
+    assert.ok(h.pathRateFor(6) <= 4);
+    let prior = h.pathRate;
+    h.release();
+    for (let i = 0; i < 3 * fps; ++i) {
+      h.advance(1 / fps, 1, true);
+      assert.ok(h.pathRate <= prior);
+      prior = h.pathRate;
+    }
+    assert.equal(h.ascent, 0);
+    assert.equal(h.pathRate, 1);
+  }
+});
+
+test('a hitch is tolerated, sustained frame drops ease both clocks and recovery is gradual', () => {
+  const h = new PlaybackHold();
+  for (let i = 0; i < 60; ++i) h.advance(1 / 60, 2, true);
+  h.press(1, 0, 0);
+  for (let i = 0; i < 300; ++i) h.advance(1 / 60, 2, true);
+  h.advance(.1, 2, true, .25);
+  for (let i = 0; i < 60; ++i) h.advance(1 / 60, 2, true);
+  assert.equal(h.steps(2), 12);
+  const peak = h.pathRate;
+  for (let i = 0; i < 24; ++i) h.advance(1 / 30, 2, true);
+  assert.ok(h.steps(2) < 12 && h.pathRate < peak);
+  assert.equal(h.ascent, 1);
+  const reduced = h.pathRate;
+  for (let i = 0; i < 25; ++i) h.advance(1 / 60, 2, true);
+  assert.ok(h.pathRate <= reduced);
+  for (let i = 0; i < 600; ++i) h.advance(1 / 60, 2, true);
+  assert.equal(h.steps(2), 12);
+  assert.ok(h.pathRate > 12);
+  h.advance(.02, 2, false);
+  assert.equal(h.steps(2), 2);
+  assert.equal(h.ascent, 0);
+  assert.equal(h.pathRate, 1);
+});
+
+test('throttled release immediately eases from the real rate without rebounding', () => {
+  const h = new PlaybackHold();
+  h.press(1, 0, 0);
+  for (let i = 0; i < 300; ++i) h.advance(1 / 60, 1, true);
+  for (let i = 0; i < 18; ++i) h.advance(1 / 30, 1, true);
+  h.release();
+  let prior = h.pathRate;
+  for (let i = 0; i < 180; ++i) {
+    h.advance(1 / 60, 1, true);
+    assert.ok(h.pathRate <= prior);
+    if (i === 0) assert.ok(h.pathRate < prior);
+    prior = h.pathRate;
+  }
+  assert.equal(h.pathRate, 1);
 });
 
 test('holding accelerates a core stay without speeding up gathering or the release blend', () => {

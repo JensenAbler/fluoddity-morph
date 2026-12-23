@@ -372,7 +372,14 @@ fn particle_rgb(in: VsOut) -> vec3f {
         rgb = mix(rgb, hsv2rgb(vec3f(behavior_hue, saturation * wash, 1.0)),
                   clamp(cohort_color_fade(), 0.0, 1.0));
     }
+    // A common tint lets the daughter group remain legible in behavior
+    // coloring and in the middle of a cohort-color crossfade.
+    if (in.col_params.y >= 65536.0 && mode != MODE_SWATCH) {
+        let accent = fract(in.col_params.y * 0.618034);
+        rgb = 1.28 * mix(rgb, hsv2rgb(vec3f(accent, 0.86 * wash, 1.0)), 0.68);
+    }
     return rgb * dim;
 }
 
 #include "depth.wgsl"
+#include "tapCohorts.wgsl"

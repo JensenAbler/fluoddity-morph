@@ -93,6 +93,7 @@
 // branch it guards costs nothing, and set from the same field as
 // cohortRules.wgsl's so the two cannot disagree about the layout.
 override CONFIG_PER_COHORT: bool = false;
+#include "tapSlot.wgsl"
 // The dead-index pool. Written ONLY by the BC_KILL branch, which pushes the
 // index of a particle that has left the world.
 //
@@ -849,13 +850,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // assign_config_index for why its slot cannot be stored.
     let config_index = select(e_config_index(e), assign_config_index(index),
                               fc == 0 || CONFIG_PER_COHORT);
-    let slot = clamp(config_index, 0, world_config_count(u.world) - 1);
+    var slot = clamp(config_index, 0, world_config_count(u.world) - 1);
+    if (CONFIG_PER_COHORT && fc != 0) {
+        slot = tapped_slot(e, slot, world_config_count(u.world), i32(arrayLength(&configs)), index);
+    }
     let config = configs[slot];
 
     let sqrt_world_size = world_sqrt_world_size(u.world);
     let canvas_resolution = canvas_res();
 
-    let cohort = get_cohort(index, config, arrayLength(&entities));
+    let cohort = select(get_cohort(index, config, arrayLength(&entities)),
+                        config.misc4.z, config.misc4.z > 0.0);
     // Hazard Rate == probability each frame that this particle's life ends
     let hazard_hit = cfg_hazard_rate(config)
         > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
@@ -1136,7 +1141,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             }
         }
         pos = uv_to_world(sphere_uv(point), canvas_resolution);
-        entities[index] = make_entity(pos, vel, e_size(e), config_index, col_params);
+        entities[index] = make_entity(pos, vel, e_size(e), slot, col_params);
         if (!coasting) { deposit(index, pos, vel, e_size(e), trail_weight); }
         return;
     }
@@ -1267,6 +1272,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     // Commit new entity state to buffers, and lay its trail from there.
-    entities[index] = make_entity(pos, vel, e_size(e), config_index, col_params);
+    entities[index] = make_entity(pos, vel, e_size(e), slot, col_params);
     if (!coasting) { deposit(index, pos, vel, e_size(e), trail_weight); }
 }

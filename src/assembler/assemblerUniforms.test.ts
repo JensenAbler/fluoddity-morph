@@ -301,6 +301,28 @@ test('a tap follows viewport coordinates across orientation, crop and source fli
   assert.deepEqual(frame(), idle);
 });
 
+test('the shock front jumps out, then slows and fades in either orientation', () => {
+  const waves = new TapRipples();
+  waves.tap(.5, .5);
+  let radius = 0, speed = Infinity, gain = 1;
+  for (let i = 1; i <= 18; ++i) {
+    waves.advance(.1);
+    const packed = (view: CameraView) => new Float32Array(packFrameAssemblyUniforms(
+      view, prefs(), true, NO_OVERLAYS, false, waves,
+    )).slice(36, 40);
+    const front = packed(VIEW);
+    assert.deepEqual(packed({ ...VIEW, windowSize: [1080, 1920] }), front);
+    const step = front[2]! - radius;
+    if (i === 1) assert.ok(step > .16 && front[3]! > .9, 'strong launch');
+    assert.ok(step > 0 && step < speed);
+    assert.ok(front[3]! > 0 && front[3]! < gain);
+    radius = front[2]!;
+    speed = step;
+    gain = front[3]!;
+  }
+  assert.ok(radius > 1.55 && gain < .01);
+});
+
 test('repeated taps retain only the three newest waves', () => {
   const waves = new TapRipples();
   for (let i = 1; i <= 4; ++i) waves.tap(i / 4, .5);

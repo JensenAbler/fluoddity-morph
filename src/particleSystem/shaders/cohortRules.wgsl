@@ -34,5 +34,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (slot >= arrayLength(&configs)) { return; }
     let cohort = select(0.0, f32(slot), CONFIG_PER_COHORT);
     let config = configs[slot];
-    configs[slot].rule = derive_entity_rule(config.rule, cohort, config);
+    let tag = config.misc4.z;
+    if (CONFIG_PER_COHORT && tag > 0.0) {
+        // Start from the evolving creature's first cohort. Give this tap a
+        // stable direction even for generated rules or zero mutation sliders.
+        let parent = derive_entity_rule(config.rule, 0.0, config);
+        let seed = tag * (1.0 / 65536.0);
+        configs[slot].rule = mutate_rule(parent, 0.32 * config.misc4.w, seed, true);
+    } else {
+        configs[slot].rule = derive_entity_rule(config.rule, cohort, config);
+    }
 }

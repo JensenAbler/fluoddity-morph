@@ -79,6 +79,7 @@
 // The config buffer's layout -- see entityUpdate.wgsl, which is built with the
 // same value from the same field.
 override CONFIG_PER_COHORT: bool = false;
+#include "tapSlot.wgsl"
 
 // The config slot an entity is using, selected EXACTLY as entityUpdate.wgsl's
 // `main` selects it, INCLUDING the clamp bound -- a different bound could pick a
@@ -98,7 +99,9 @@ fn entity_slot(e: Entity, index: u32) -> i32 {
     if (CONFIG_PER_COHORT) {
         config_index = i32(floor(get_cohort(index, configs[0], arrayLength(&entities))));
     }
-    return clamp(config_index, 0, world_config_count(u.world) - 1);
+    let ordinary = clamp(config_index, 0, world_config_count(u.world) - 1);
+    if (!CONFIG_PER_COHORT) { return ordinary; }
+    return tapped_slot(e, ordinary, world_config_count(u.world), i32(arrayLength(&configs)), index);
 }
 
 // The result. 336 bytes; the layout is mirrored in pick.ts, which asserts it.
@@ -281,7 +284,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
         // that have no other keyboard route.
         if (highlighted_cohort() >= 0.0) {
             let config = configs[entity_slot(e, index)];
-            let cohort = floor(get_cohort(index, config, arrayLength(&entities)));
+            let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), config.misc4.z, config.misc4.z > 0.0);
             if (cohort != highlighted_cohort()) { return; }
         }
 
@@ -308,7 +311,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
     // nearer interloper can steal the confirmation. See CONFIRM_SNAP_FRACTION.
     if (highlighted_cohort() >= 0.0 && dist_norm <= CONFIRM_SNAP_FRACTION) {
         let config = configs[entity_slot(e, index)];
-        let cohort = floor(get_cohort(index, config, arrayLength(&entities)));
+        let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), config.misc4.z, config.misc4.z > 0.0);
         if (cohort == highlighted_cohort()) { dist_norm = 0.0; }
     }
 
@@ -358,7 +361,8 @@ fn derive() {
     // mutation, so it is copied, not derived -- deriving again would mutate it
     // twice.
     let config = configs[entity_slot(e, index)];
-    let cohort = get_cohort(index, config, arrayLength(&entities));
+    let cohort = select(get_cohort(index, config, arrayLength(&entities)),
+                        config.misc4.z, config.misc4.z > 0.0);
     result.rule = config.rule;
 
     // FLOORED, because that is what cohort IDENTITY is. get_cohort returns a

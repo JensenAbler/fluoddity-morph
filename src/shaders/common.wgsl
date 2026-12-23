@@ -211,7 +211,7 @@ struct ConfigData {
     // a loaded state, so every saved state packs and behaves exactly as before.
     // Breathe mode's Orbit overlaps two breaths, and the fading one rides here.
     misc4: vec4f,  // x: mutation_scale_2      y: mutation_seed_2
-                   // z: reserved              w: reserved
+                   // z: tap generation        w: retained fraction
 }  // 432 bytes
 
 fn cfg_sensor_gain(c: ConfigData) -> f32     { return c.sensor.x; }

@@ -125,6 +125,16 @@ fn relief(layer: vec2f, n: vec3f, e: Entity, id: u32, rgb: vec3f) -> f32 {
     return layer.y * shape_depth(x, i32(dots.shape.z));
 }
 
+// Shared by the sprite vertex and the tap hit test.
+fn dot_position(e: Entity, id: u32, rgb: vec3f) -> vec3f {
+    let uv = clamp(world_to_uv(e_pos(e), u.canvas_res.xy), vec2f(0.0), vec2f(1.0));
+    let n = sphere_decode(uv);
+    let a = relief(dots.layers.xy, n, e, id, rgb);
+    let b = relief(dots.layers.zw, n, e, id, rgb);
+    let radius = 1.0 + clamp(a + b, -0.78, 0.78);
+    return rotate_globe(n, u.camera) * radius;
+}
+
 struct DotVertex {
     @builtin(position) clip: vec4f,
     @location(0) local: vec2f,
@@ -142,12 +152,7 @@ fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) id: u32)
     appearance.config_index = e_config_index(e);
     appearance.col_params = e_col_params(e);
     let rgb = particle_rgb(appearance);
-    let uv = clamp(world_to_uv(e_pos(e), u.canvas_res.xy), vec2f(0.0), vec2f(1.0));
-    let n = sphere_decode(uv);
-    let a = relief(dots.layers.xy, n, e, id, rgb);
-    let b = relief(dots.layers.zw, n, e, id, rgb);
-    let radius = 1.0 + clamp(a + b, -0.78, 0.78);
-    let pos = rotate_globe(n, u.camera) * radius;
+    let pos = dot_position(e, id, rgb);
 
     // Perspective camera facing -Z. z/w increases from 0 to 1 between
     // the near and far planes. Keep the whole cloud in front of the lens.

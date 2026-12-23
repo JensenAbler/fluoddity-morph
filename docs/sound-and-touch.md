@@ -1,8 +1,10 @@
 # Sound and touch
 
-A tap creates a 1.85-second wave in the assembled image. The shader bends and brightens the existing particle light, including bloom. All particle coordinates, velocities and trail textures stay intact.
+Tap to send a bright wave and a trailing echo across the particles. The wave lasts 1.85 seconds. It bends the image without teleporting particles or changing their velocities at impact.
 
-Hold still on the image for a quarter of a second. The shared envelope rises over 1.45 seconds, then eases back over 2.8 seconds on release. A full hold bends the synth up a perfect fifth and plays an ordinary 75-second transition in 15 seconds. It raises a lower physics rate toward five steps per frame. Faster user settings and the automatic birth ramp keep their own rates. The gravity controller still uses real time and the measured concentration.
+In live immersive playback or on a curved surface, particles inside the blast also acquire a shared mutation. Each tap follows its own group for eight seconds, then the members gradually rejoin the surrounding population over four seconds. The newest tap wins where circles overlap. Up to eight groups can coexist. Paused shots and flat editing keep the visual wave alone.
+
+Hold still for a quarter of a second. Over the next 2.4 seconds the simulation ramps toward 12×. SynthEvolve holds its high note across changes in the underlying melody, then a rising Shepard tone fades in. Both stay responsive to the sound of the field. Longer holds keep shortening path transitions toward a 1.5-second minimum while the display keeps up. A sustained frame-rate drop reduces the extra simulation and path speed. Release to glide back over 2.8 seconds. Faster manual settings remain intact. The gravity controller still uses real time and measured concentration.
 
 The camera starts off. The Camera panel can enable it. Motion control of path evolution is a separate opt-in setting.
 

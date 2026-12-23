@@ -57,7 +57,8 @@ import {
   BC,
   forUpload,
 } from './config.ts';
-import { ENTITY_STRIDE } from './layout.ts';
+import { CONFIG_DATA_STRIDE, ENTITY_STRIDE } from './layout.ts';
+import { TapCohorts, type TapSeed } from './tapCohorts.ts';
 // A LEAF import, sanctioned by invariant 3: `fieldSize.ts` holds a format
 // constant and one function of arithmetic, with no state and no GPU resources.
 // It is `strafeField/`'s value module, not its implementation module -- importing
@@ -211,7 +212,9 @@ export class ParticleSystem {
    * CONFIG_PER_COHORT constant, so they cannot disagree about the layout.
    */
   private readonly perCohort: boolean;
-  /** Slots in the config buffer, which is what the shaders see as the config count. */
+  private readonly taps = new TapCohorts();
+  private bakedCount = 0;
+  /** Ordinary slots, excluding the tap extension. */
   private slotCount = 0;
   /**
    * Set by `uploadConfigs`, cleared by `recordRuleBake`. The bake mutates the
@@ -957,6 +960,22 @@ export class ParticleSystem {
     return [wrap, this.frontIsA ? 0 : 1];
   }
 
+  queueTap(x: number, y: number): void {
+    if (this.perCohort && this.frameCount > 0) this.taps.tap(x, y);
+  }
+
+  prepareTaps(dt: number): readonly TapSeed[] | null {
+    const update = this.taps.advance(dt);
+    if (update?.changed) this.uploadConfigs();
+    return update?.seeds.length ? update.seeds : null;
+  }
+
+  clearTaps(): void {
+    const active = this.taps.active;
+    this.taps.clear();
+    if (active) this.uploadConfigs();
+  }
+
   /**
    * Write the configs to the GPU as slots, and schedule the rule bake.
    *
@@ -971,7 +990,8 @@ export class ParticleSystem {
    */
   private uploadConfigs(): void {
     const slots = configSlots(this.configs, this.perCohort);
-    const bytes = packConfigs(slots);
+    const bytes = this.taps.pack(slots);
+    this.bakedCount = bytes.byteLength / CONFIG_DATA_STRIDE;
     this.slotCount = slots.length;
     if (bytes.byteLength !== this.configBuffer.size) {
       this.configBuffer.destroy();
@@ -1007,7 +1027,7 @@ export class ParticleSystem {
     pass.setPipeline(this.cohortRulesPipeline);
     pass.setBindGroup(0, this.cohortRulesGroup);
     // 64 matches @workgroup_size in cohortRules.wgsl.
-    pass.dispatchWorkgroups(Math.ceil(this.slotCount / 64));
+    pass.dispatchWorkgroups(Math.ceil(this.bakedCount / 64));
     pass.end();
     this.rulesDirty = false;
   }
@@ -1015,9 +1035,8 @@ export class ParticleSystem {
   /**
    * The GPU-facing world record: saved settings plus runtime sizing.
    *
-   * `configCount` is the SLOT count, not the project's config count: it is the
-   * clamp bound every shader applies to a slot index, so it must describe the
-   * buffer they index.
+   * The clamp bound covers the ordinary cohorts. The tagged extension,
+   * if present, is resolved separately by the update and picker.
    */
   private worldConfig() {
     return { ...forUpload(this.world, this.sqrtWorldSize, this.slotCount), coast: this.coast, pathCircle: this.pathCircle, spherical: this.spherical };
@@ -1056,6 +1075,7 @@ export class ParticleSystem {
    * advance after this, would leave the reset half-applied.
    */
   reset(): void {
+    this.clearTaps();
     this._frameCount = 0;
   }
 
@@ -1698,8 +1718,10 @@ export class ParticleSystem {
    * ran `recordRuleBake` has been submitted. Its identity changes with the
    * cohort count, so ask each time.
    */
-  configBufferForSound(): GPUBuffer {
-    return this.configBuffer;
+  configBufferForSound(): GPUBufferBinding {
+    // A tapped cohort isn't an index range. Keep the probe's equal-width
+    // sampling on the base layout. It still hears the actual bodies and trails.
+    return { buffer: this.configBuffer, size: this.slotCount * CONFIG_DATA_STRIDE };
   }
 
   /**

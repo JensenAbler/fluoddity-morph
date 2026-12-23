@@ -814,7 +814,8 @@ async function start(): Promise<void> {
   // `isTouch` there.
   bindPlaybackHold(canvas, orchestrator.playbackHold,
     () => !cameraState.sphere.enabled && orchestrator.activeMouseMode !== 'select',
-    (x, y) => orchestrator.ripple(x, y));
+    (x, y) => orchestrator.ripple(x, y,
+      document.body.classList.contains('fm-immersive') || cameraState.sphere.enabled));
   const touch = mobile
     ? bindTouch({
         surface,

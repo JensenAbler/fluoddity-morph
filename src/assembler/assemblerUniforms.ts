@@ -56,6 +56,7 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  * whole cost, and `shaders.test.ts` checks both.
  */
 const RIPPLE_COUNT = 3;
+const RIPPLE_SECONDS = 1.85;
 export const FRAME_ASSEMBLY_UNIFORM_SIZE = 144 + 16 * RIPPLE_COUNT;
 
 /** Start a wave in display space. The field itself is never displaced. */
@@ -73,18 +74,20 @@ export class TapRipples {
     for (let i = this.waves.length - 1; i >= 0; --i) {
       const w = this.waves[i]!;
       w.age += dt;
-      if (w.age >= 1.85) this.waves.pop();
+      if (w.age >= RIPPLE_SECONDS) this.waves.pop();
     }
   }
 
   pack(f32: Float32Array): void {
     for (let i = 0; i < this.waves.length; i++) {
       const { x, y, age } = this.waves[i]!;
-      const t = age / 1.85;
+      const t = age / RIPPLE_SECONDS;
       const k = 36 + i * 4;
       f32[k] = x;
       f32[k + 1] = y;
-      f32[k + 2] = 1.83 * t * (1 - .18 * t);
+      // Launch at 1.78 geometric-mean window lengths/s and decelerate
+      // through the tail. The front never stalls or reverses direction.
+      f32[k + 2] = 1.65 * t * (2 - 1.39 * t + .39 * t * t);
       f32[k + 3] = (1 - t * t * (3 - 2 * t)) / (1 + .65 * t);
     }
   }
