@@ -7,6 +7,8 @@ import { Judge, contrast, distance, pull } from './judge.js';
 import { coreBorn } from './coreBorn.js';
 import { sameCreature } from './identity.ts';
 import { foresee, ride27 } from '../evolve/path27.js';
+import { transitionScore } from '../evolve/transition27.js';
+import transitionWeights from '../evolve/transitionWeights.js';
 
 /** A wild one fails the rehearsal more often, so more of them get a turn. */
 const BROOD = 1000, FINALISTS = 8, WILD_FINALISTS = 16, APART = 0.35, TRIES = 5;
@@ -96,6 +98,19 @@ function choose(items, weights, rng) {
 const trip = (ask, saved) => ({ from: ask.from, shown: ask.from, to: ride27(saved, ask.seed, ask.starts), saved,
   seed: ask.seed, starts: ask.starts, departure: 0 });
 
+const crossing = (ask, saved) => transitionScore(trip(ask, saved), transitionWeights);
+
+// One optional extra draw keeps a single recommendation bounded, even in
+// a huge pool. The relative change for candidate i is .25 * (score_i -
+// weighted mean score). No bonus if every crossing looks the same.
+function chooseTrip(ask, all, weights, rng) {
+  if (all.length > 1 && rng() < .25) {
+    const proposal = choose(all, weights, rng);
+    if (rng() < crossing(ask, proposal.project)) return proposal;
+  }
+  return choose(all, weights, rng);
+}
+
 /** Creatures to go to or to breed from: the same physics family as here, unless this is a hop. */
 function company(ask, least) {
   const able = ask.pool.filter(p => p.likes > 0 && p.project.configs[0].rule.length === 80 &&
@@ -171,6 +186,11 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
     const { good: smooth, turn } = route ?? foresee(trip(ask, x.project), WHOLE);
     if (smooth && turn.share) grown.push({ ...x, turn, forecast: x.z, z, score: s });
   }
+  // Only break close contests between viable tame births. Keep wild
+  // exploration independent of this preference.
+  if (!wild && grown.length > 1) {
+    for (const child of grown) child.score += .08 * crossing(ask, child.project);
+  }
   const x = grown.sort((x, y) => y.score - x.score)[0];
   return x ? { project: x.project, wild, how: x.how, amount: x.amount, parents: x.parents, z: x.z, forecast: x.forecast, turn: x.turn,
     score: x.score, taste: judge.taste(x.z), doubt: judge.doubt(x.z), familiar: judge.familiarity(x.z),
@@ -204,7 +224,7 @@ export function nextStop(ask, grow, rng = Math.random) {
   const weights = all.map(p => p.likes * pull(judge, p.z)), passedOver = [];
   let best = null;
   for (let n = 0; n < TRIES && all.length; n++) {
-    const p = choose(all, weights, rng), i = all.indexOf(p);
+    const p = chooseTrip(ask, all, weights, rng), i = all.indexOf(p);
     const { good, turn, cost } = foresee(trip(ask, p.project));
     const stop = { key: p.key, turn, passedOver: [...passedOver] };
     if (good) return stop;

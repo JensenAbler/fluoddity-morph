@@ -12,6 +12,16 @@ Jensen asked for a system that "steers us towards things that feel novel compare
 
 They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
 
+## Transition preference in Path 27
+
+The Dec 23 transition vote at 37.25% of the glide from New 2 (Nodules4 × Gas-blue-flame) to Velvet Surge trained a 42-weight output on the existing motion encoder. A thumb in mid-crossing describes a change. It gives neither creature a vote. The new output measures resemblance to that change, not the probability of a thumbs-up.
+
+Reproduce this fit on Alpha with `node tools/trainTransition27.mjs /var/lib/fluoddity-morph/logs/2026-12-23.jsonl --write`. The trainer selects the one explicitly praised mark, rejects missing or discontinuous data and interpolates encoded controller snapshots over the last 8% of the leg (six seconds at default speed). There was no particle trace. The generated weights contain no session identifiers. The fit is offline. For another round retain the original example and fit the combined set.
+
+The worker scans ordered windows before choosing an ordinary pool stop. A quarter of the time, an extra proposal drawn from the same eligible pool gets a chance proportional to the learned score. Otherwise it draws normally. Candidates still face the same rehearsal. A small bonus can also separate two already viable tame newborns. Wild breeding, core births, the stillness limits and the saved rules are unchanged.
+
+In the training example's reconstruction the planned crossing scored 0.661, versus 0.093 in reverse. Velvet Surge scored highest from this starting point among the 73 Favorites at the time. This is an in-sample check. It cannot establish how well the preference predicts future votes.
+
 ## Wild births
 
 The risk slider sets how often a newborn is Wild. Two in three Wild searches aim beyond familiar appearances. They can rewire sensors at two scales, try unlikely pairs of traits and explore directions that the taste model would normally avoid. The worker grows the candidate first and checks all 20 measured traits. It requires at least 0.40 visual distance from the closest member of the pool and 0.45 from recent arrivals. The path still has to pass rehearsal. When no candidate qualifies within the search budget the tour can use a regular stop.
