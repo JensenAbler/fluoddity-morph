@@ -80,14 +80,17 @@ test('nothing jumps, through an arrival and out the other side', () => {
 test('one answer holds for a whole turn, and a late one is not used', async () => {
   let settle = (_: Turn): void => {};
   const wait = () => new Promise((r) => setImmediate(r));
-  const ev = play(preset(GLIDES), [preset(BRAKES)], () => new Promise((r) => { settle = r; }));
+  // A second turn needs a different destination. One save now stays on its first visit.
+  const ev = play(preset(GLIDES), [preset(BRAKES), preset('Archive/Crystal3')], () => new Promise((r) => { settle = r; }));
   ev.step(19);
+  const first = ev.debug().b;
   assert.equal(ev.debug().share, 0);
   settle(all(2));
   await wait();
   ev.step(.5);
   assert.equal(ev.debug().share, 0);
   ev.step(1);
+  assert.notEqual(ev.debug().b, first);
   assert.equal(ev.debug().share, null);
   settle(all(2));
   await wait();

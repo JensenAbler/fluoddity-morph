@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { litMask, pictureChange, pictureSpread } from './pictureProbe.ts';
+import { litMask, pictureChange, pictureGlow, pictureSpread } from './pictureProbe.ts';
 
 /** A grid of n cells; `at(i)` gives display rgb, 0..1. */
 function grid(n: number, at: (i: number) => [number, number, number]): Float32Array {
@@ -11,6 +11,14 @@ function grid(n: number, at: (i: number) => [number, number, number]): Float32Ar
   }
   return out;
 }
+
+test('glow responds to bright patches, not a lone speck or a flat wash', () => {
+  const patch = (count: number, level: number) => pictureGlow(grid(400, i => [0, i < count ? level : .02, 0]));
+  assert.equal(patch(1, 1), 0);
+  assert.ok(patch(12, .16) < .2);
+  assert.ok(patch(10, .75) > .9);
+  assert.ok(patch(400, .9) < .4);
+});
 
 test('one-colour creature on a varied dim haze reads as one colour', () => {
   const g = grid(400, (i) =>

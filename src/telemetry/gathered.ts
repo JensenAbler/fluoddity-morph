@@ -18,7 +18,7 @@ export function gatheredIn(f: Float32Array, field?: BirthField): number | null {
 }
 
 /** The wider ring slows the approach. Only the inner one can trigger release. */
-export function sampleCore(f: Float32Array, field?: BirthField) {
+export function sampleCore(f: Float32Array, field?: BirthField, distances?: Float32Array) {
   const [cx, cy, cz] = field?.center ?? [0, 0, 0];
   const half = field?.halfWidth ?? 1;
   const normal = field?.spherical ? new Float32Array(3) : null;
@@ -32,6 +32,7 @@ export function sampleCore(f: Float32Array, field?: BirthField) {
     if (normal) {
       onGlobe(.5 + .5 * x / half, .5 + .5 * y * half, normal);
       const dot = cx * normal[0]! + cy * normal[1]! + cz * normal[2]!;
+      if (distances) distances[n - 1] = 2 - 2 * dot; // squared chord
       if (dot > cosine) inside++;
       if (dot > outer) nearby++;
     } else {
@@ -41,6 +42,7 @@ export function sampleCore(f: Float32Array, field?: BirthField) {
         dy -= 2 / half * Math.round(dy * half / 2);
       }
       const d2 = dx * dx + dy * dy;
+      if (distances) distances[n - 1] = d2;
       if (d2 < RADIUS * RADIUS) inside++;
       if (d2 < NEAR * NEAR) nearby++;
     }
@@ -68,6 +70,14 @@ export function concentration(f: Float32Array, field: BirthField): number | null
   return count ? Math.hypot(a, b, c, d) / count / (field.spherical ? 1 : Math.SQRT2) : null;
 }
 
+/** How much farther the closest sufficient group still needs to travel.
+ * The sample is small and sorting squared distances needs just one trig call. */
+export function remaining(distances: Float32Array, target: number, spherical: boolean): number {
+  const k = Math.max(0, Math.min(distances.length - 1, Math.ceil(target * distances.length) - 1));
+  const d = Math.sqrt(Math.max(0, distances.sort()[k]!));
+  return Math.max(0, (spherical ? 2 * Math.asin(Math.min(1, d * .5)) / Math.sqrt(Math.PI) : d) - RADIUS);
+}
+
 export class GatheredProbe {
   private readonly device: GPUDevice;
   private buffer: GPUBuffer | null = null;
@@ -77,6 +87,9 @@ export class GatheredProbe {
   private bytes = 0;
   /** Which fall a reading belongs to. One that comes back late is not about this one. */
   private fall = 0;
+  private readonly distances = new Float32Array(RUNS * RUN);
+  private target = 1;
+  gap: number | null = null;
   initial: number | null = null;
   private sample: ReturnType<typeof sampleCore> = null;
   get value() { return this.sample?.inside ?? null; }
@@ -90,6 +103,7 @@ export class GatheredProbe {
   reset(): void {
     this.fall += 1;
     this.initial = null;
+    this.gap = null;
     this.sample = null;
     this.last = -Infinity;
   }
@@ -107,6 +121,7 @@ export class GatheredProbe {
       const every = Math.floor((count - RUN) / Math.max(1, runs - 1));
       for (let k = 0; k < runs; k++) encoder.copyBufferToBuffer(entities, k * every * BYTES, this.buffer, k * RUN * BYTES, RUN * BYTES);
       this.field = field;
+      this.target = critical;
       this.bytes = runs * RUN * BYTES;
       this.last = now;
       this.state = 'copied';
@@ -123,10 +138,15 @@ export class GatheredProbe {
     const { buffer, fall, field, bytes } = this;
     buffer.mapAsync(GPUMapMode.READ).then(() => {
       const particles = new Float32Array(buffer.getMappedRange(0, bytes));
-      const value = sampleCore(particles, field);
+      const ds = this.distances.subarray(0, bytes / BYTES);
+      ds.fill(Infinity);
+      const value = sampleCore(particles, field, ds);
       if (fall === this.fall && field && this.initial === null) this.initial = concentration(particles, field);
       buffer.unmap();
-      if (fall === this.fall) this.sample = value;
+      if (fall === this.fall) {
+        this.sample = value;
+        this.gap = value && field ? remaining(ds, this.target, field.spherical) : null;
+      }
       this.state = 'idle';
     }).catch(() => { this.sample = null; this.state = 'failed'; });
   }

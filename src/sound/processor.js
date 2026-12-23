@@ -10,14 +10,15 @@
  * Signal path: SynthEvolve's stereo Fourier pair carries the melody. The
  * neural voices, colour textures and stripes share its room and play behind
  * it. A second gated pair plays octave runs. Individual particle firings
- * punctuate them, while larger changes swell the sustained tone.
+ * punctuate them. The same field sets the pace of rainstick seeds, bamboo,
+ * bubbles and rolling marbles, and its motion sets the overall level.
  *
  * WHAT KEEPS IT KIND TO EARS. The first soundtrack for this piece had steady
  * tones between 3 and 5 kHz, and Jensen heard fingernails on a chalkboard. So
  * nothing pitched here goes above 2.6 kHz, brightness is only ever noise, and
  * the noise that is allowed up there (embers, stripes) comes and goes.
  *
- * NO ALLOCATION in `process`: everything is a typed array made up front.
+ * All audio state is allocated ahead of the render loop.
  */
 
 const VOICES = 8;
@@ -323,6 +324,173 @@ class Arpeggio {
   }
 }
 
+// --- Moving materials -------------------------------------------------------
+// A small shared pool for contacts and bubbles. The body rings after the
+// sound of contact has faded. A bubble starts below pitch and rises as its
+// neck closes. All rates below are in seconds or Hz, including on mobile.
+class Contact {
+  constructor() {
+    this.phase = 0; this.step = 0; this.bend = 0; this.ratio = 0;
+    this.overtone = 0; this.grit = 0; this.decay = 0; this.envelope = 0;
+    this.l = 0; this.r = 0;
+  }
+
+  start(hz, seconds, ratio, overtone, grit, bend, gain, pan) {
+    this.phase = 0; this.step = hz / sampleRate; this.bend = bend;
+    this.ratio = ratio; this.overtone = overtone; this.grit = grit;
+    this.decay = Math.exp(-1 / (sampleRate * seconds));
+    this.envelope = 1;
+    const angle = Math.PI * .25 * (1 + Math.max(-1, Math.min(1, pan)));
+    this.l = gain * Math.cos(angle); this.r = gain * Math.sin(angle);
+  }
+
+  run() {
+    const e = this.envelope;
+    this.phase += this.step * (1 - this.bend * e * e);
+    this.envelope *= this.decay;
+    const top = this.overtone * sine(this.phase * this.ratio);
+    return e * (sine(this.phase) + e * e * (top + e * e * e * this.grit * noise()));
+  }
+}
+
+// Time is normalized to one roll down the slope. Distance grows quadratically.
+// Traversing the same surface faster excites a brighter rolling resonance and
+// brings contacts closer together. Different run lengths keep the balls apart.
+class Marble {
+  constructor(offset) {
+    this.time = offset; this.duration = 1;
+    this.spin = 0; this.hit = 0; this.rebound = 0; this.tone = 1000;
+    this.track = new Filter(); this.l = 0; this.r = 0;
+  }
+
+  advance(dt, mix, level, pan, travel) {
+    this.time += dt * (.75 + .75 * travel) / this.duration;
+    if (this.time >= 1) {
+      this.time -= 1;
+      this.duration = .86 + .78 * chance();
+      this.tone = 875 + 460 * chance();
+      this.hit = .4; this.rebound = 0;
+    }
+    const t = this.time;
+    const speed = .14 + .86 * t;
+    const at = .64 * pan + .63 * (2 * (.14 * t + .86 * t * t) - 1);
+    this.spin = (this.spin + dt * speed * (8 + 26 * travel)) % 1;
+    const roll = level * Math.min(1, 9 * t, 12 * (1 - t)) * (.13 + .29 * speed);
+    const gain = roll * (.78 + .22 * sine(this.spin));
+    const angle = Math.PI * .25 * (1 + Math.max(-1, Math.min(1, at)));
+    this.l = gain * Math.cos(angle); this.r = gain * Math.sin(angle);
+    this.track.set(105 + speed * (180 + 240 * travel), 2.6);
+
+    // Rolling is continuous. Actual encounters in the field make clicks
+    // more frequent, harder and brighter at the same downhill speed.
+    const contact = mix.interaction;
+    this.hit -= dt * speed * (10 + 16 * travel) * (.25 + .75 * level) * (.4 + .6 * contact);
+    if (this.hit <= 0) {
+      const hard = (.5 + .5 * chance()) * (.44 + .56 * speed);
+      mix.strike(this.tone, .009, 1.69, .12 + .47 * contact, .55 * contact, 0,
+        (.048 + .187 * contact) * hard * level, at + .28 * noise());
+      this.hit += .45 + 1.1 * chance();
+      this.rebound = .012 + .035 * chance();
+    }
+    if (this.rebound > 0 && (this.rebound -= dt) <= 0)
+      mix.strike(this.tone * .94, .005, 1.79, .44, .65, 0, .072 * level * contact, at);
+  }
+}
+
+const TUBES = [.74, .89, 1, 1.19, 1.32];
+class Materials {
+  constructor() {
+    this.target = null; this.controls = new Float32Array(6); this.interaction = 1;
+    this.contacts = Array.from({ length: 40 }, () => new Contact());
+    this.marbles = Array.from({ length: 6 }, (_, i) => new Marble(i / 6));
+    this.count = 0; this.l = 0; this.r = 0;
+    this.rainWait = 0; this.tilt = 0; this.sweep = 0; this.rainRate = 0;
+    this.clink = .06; this.knocks = 0;
+    this.bubble = .06; this.burst = 0; this.throat = 0;
+  }
+
+  strike(hz, seconds, ratio, overtone, grit, bend, gain, pan) {
+    if (this.count < this.contacts.length)
+      this.contacts[this.count++].start(hz, seconds, ratio, overtone, grit, bend, gain, pan);
+  }
+
+  // Density and position follow the screen. The individual sounds run on
+  // their own clocks, including when a frame spans several collisions.
+  advance(dt, heard, bodyHz) {
+    const c = this.controls;
+    const ease = 1 - Math.exp(-dt / .068);
+    this.interaction += ((this.target?.[7] ?? 1) - this.interaction) * ease;
+    for (let i = 0; i < c.length; i++) c[i] += ((this.target?.[i] ?? 0) * heard - c[i]) * ease;
+    const bamboo = c[1], water = c[2], marbles = c[3], pan = c[4], travel = c[5];
+    this.tilt = (this.tilt + dt * (.28 + .44 * travel)) % 1;
+    this.sweep = sine(this.tilt);
+    this.rainRate = (160 + 340 * travel) * c[0] * (1 - .58 * this.sweep * this.sweep) / sampleRate;
+
+    // A gust rocks a group of bamboo tubes together, then they knock again
+    // on their return. A short cavity resonance sits under the hollow shell.
+    if (bamboo > .04 && (this.clink -= dt * (.5 + .5 * bamboo)) <= 0) {
+      const hz = Math.min(480, bodyHz * 5.4 * TUBES[Math.floor(chance() * TUBES.length)] * (1 + .03 * noise()));
+      const at = .77 * pan + .49 * noise();
+      const gain = bamboo * (.13 + .17 * chance());
+      this.strike(hz, .046 + .033 * chance(), 2.73, .72, .16, 0, gain, at);
+      this.strike(hz * .54, .015, 8.4, .58, .52, 0, .54 * gain, at);
+      if (this.knocks === 0) this.knocks = 1 + Math.floor(chance() * 3);
+      else this.knocks--;
+      this.clink = (this.knocks ? .046 + .14 * chance() : .26 + .53 * chance()) / (.85 + .65 * travel);
+    }
+    if (bamboo <= .04) { this.clink = .06; this.knocks = 0; }
+
+    // Bigger bubbles ring lower for longer. Each gulp breaks up into a
+    // quick jumble of smaller bubbles, separated by a little air.
+    if (water > .04 && (this.bubble -= dt * (.42 + .58 * water)) <= 0) {
+      if (this.burst === 0) {
+        this.burst = 4 + Math.floor(8 * chance());
+        this.throat = 132 + 145 * chance();
+      }
+      const hz = this.throat * (1 + 2.9 * chance() ** 2);
+      this.strike(hz, .009 + 6 / hz, 2.03, .13, .09, .21 + .46 * chance(),
+        water * (.096 + .15 * chance()), .69 * pan + .44 * noise());
+      this.bubble = (--this.burst ? .009 + .043 * chance() : .09 + .18 * chance()) / (.78 + .7 * travel);
+    }
+    if (water <= .04) { this.bubble = .06; this.burst = 0; }
+
+    if (marbles > .012) {
+      for (let i = 0; i < this.marbles.length; i++) this.marbles[i].advance(dt, this, marbles, pan, travel);
+    }
+    return this.count > 0 || c[0] > .01 || marbles > .012;
+  }
+
+  run() {
+    const c = this.controls;
+    // Small seeds land more often than a render quantum. Time each one in
+    // samples and let the centre of the shower travel down the rainstick.
+    if (c[0] > .01 && (this.rainWait -= this.rainRate) <= 0) {
+      this.rainWait += .04 + 2.88 * chance() ** 2;
+      const hz = 650 + 1770 * chance();
+      this.strike(hz, .0014 + .0034 * chance(), 1, 0, 1.4, 0,
+        Math.sqrt(c[0]) * (.034 + .117 * chance()), .53 * c[4] + .49 * this.sweep + .52 * noise());
+    }
+
+    let l = 0, r = 0;
+    for (let i = 0; i < this.count; ) {
+      const hit = this.contacts[i], v = hit.run();
+      l += v * hit.l; r += v * hit.r;
+      if (hit.envelope < .003) {
+        this.contacts[i] = this.contacts[--this.count];
+        this.contacts[this.count] = hit;
+      } else i++;
+    }
+    if (c[3] > .012) {
+      for (let i = 0; i < this.marbles.length; i++) {
+        const ball = this.marbles[i];
+        ball.track.run(noise());
+        l += ball.track.band * ball.l; r += ball.track.band * ball.r;
+      }
+    }
+    this.l = l; this.r = r;
+  }
+}
+
 class Soundscape extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -366,6 +534,7 @@ class Soundscape extends AudioWorkletProcessor {
     this.body = BODY_MODES.map(() => [new Filter(), new Filter()]);
     this.stir = new Drift(0.3, 1.2, 0.5, 2.4); this.stirNow = 0;
     this.room = new Room();
+    this.materials = new Materials(); this.motionGain = 1;
     // master
     this.top = [new Filter(), new Filter()]; for (const f of this.top) f.set(3400, 0.6);
     this.dc = new Float32Array(4); this.loud = 0.02; this.lift = 1; this.squeeze = 1;
@@ -376,6 +545,7 @@ class Soundscape extends AudioWorkletProcessor {
     if (m.on !== undefined) { this.on = m.on ? 1 : 0; return; }
     if (m.hits !== undefined) { this.articulate(m.hits); return; }
     this.age = 0;
+    this.materials.target = m.nature ?? null;
     const lead = m.lead;
     if (!this.leadHz) this.leadHz = lead.hz;
     this.leadTo = lead.hz;
@@ -388,8 +558,9 @@ class Soundscape extends AudioWorkletProcessor {
       this.grainPhase = this.grainAge = 0;
       this.rising = g.rising;
       this.grainStep = g.hz * (g.rising ? 1 : .5) / sampleRate;
-      this.grainL = .108 * g.level * Math.cos(pan);
-      this.grainR = .108 * g.level * Math.sin(pan);
+      const level = .108 * g.level * (.56 + .44 * (m.nature?.[7] ?? 1));
+      this.grainL = level * Math.cos(pan);
+      this.grainR = level * Math.sin(pan);
     }
     for (let i = 0; i < 2 * WAVE; i++) {
       this.leadOld[i] += (this.leadNew[i] - this.leadOld[i]) * this.leadFade;
@@ -467,6 +638,14 @@ class Soundscape extends AudioWorkletProcessor {
     const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
+    const materials = this.materials;
+    const playing = materials.advance(dt, heard, this.bodyHz);
+    // The leveller must not turn quiet scenes back up. Messages from older
+    // probes omit this control entirely and retain unity gain.
+    const activity = materials.target?.[6];
+    const interaction = materials.target?.[7] ?? 1;
+    const target = heard * (activity == null ? 1 : .07 + .93 * activity) * (.70 + .30 * interaction);
+    const motionStep = (target - this.motionGain) * (1 - Math.exp(-dt / (target > this.motionGain ? .12 : .38))) / N;
 
     for (let n = 0; n < N; n++) {
       let l = 0, r = 0, sl = 0, sr = 0, kl = 0, kr = 0;
@@ -564,6 +743,12 @@ class Soundscape extends AudioWorkletProcessor {
         l += gl; r += gr; sl += gl * .4; sr += gr * .4;
       }
 
+      if (playing) {
+        materials.run();
+        l += materials.l; r += materials.r;
+        sl += materials.l * .28; sr += materials.r * .28;
+      }
+
       // --- master
       this.top[0].run(l); this.top[1].run(r);
       room.run(sl, sr);
@@ -578,7 +763,8 @@ class Soundscape extends AudioWorkletProcessor {
         this.lift += (want - this.lift) * (64 / sampleRate / 1.5);
       }
       this.open += (this.on - this.open) * (this.on ? 1 / (0.9 * sampleRate) : 1 / (0.18 * sampleRate));
-      const g = this.lift * this.open; l *= g; r *= g;
+      this.motionGain += motionStep;
+      const g = this.lift * this.open * this.motionGain; l *= g; r *= g;
       const peak = Math.max(Math.abs(l), Math.abs(r)) * this.squeeze;
       if (peak > 0.8) this.squeeze *= 0.8 / peak; else this.squeeze += (1 - this.squeeze) * (1 / (0.25 * sampleRate));
       l *= this.squeeze; r *= this.squeeze;

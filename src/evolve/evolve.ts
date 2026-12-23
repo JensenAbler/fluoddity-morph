@@ -40,6 +40,7 @@
 
 import { Core, Pace, type CoreView } from './core.ts';
 import { coreBorn } from '../creatures/coreBorn.js';
+import { sameCreature } from '../creatures/identity.ts';
 import { gathering } from './gathering.ts';
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
 import { BC, IC } from '../particleSystem/config.ts';
@@ -718,6 +719,8 @@ export class Evolver {
     u: number;
     /** Path 27: the creature as saved, while `to` holds its stand-in. */
     saved: Project;
+    /** At the destination with no other eligible creature yet. */
+    waiting?: Attractor;
     /** Where this leg set out from, as saved. */
     origin: Attractor | null;
     /** Path 27: the rehearsal's answer, whenever it lands. */
@@ -760,6 +763,17 @@ export class Evolver {
   /** The core at work right now, if any. */
   get core(): Core | null {
     return this.running ? this.leg?.core ?? null : null;
+  }
+
+  /** How far into a transition the music should sound. Follow the actual
+   * crossing, including the brief unfurling of a new creature. */
+  get transition(): number {
+    const leg = this.leg;
+    if (!this.running || !leg) return 0;
+    if (leg.core) return leg.core.phase === 'fall' ? Math.min(1, leg.core.clock / 2)
+      : leg.core.phase === 'emerge' ? Math.max(0, 1 - leg.core.clock / 3) : 0;
+    const t = clamp(Math.min(leg.u - .12, .9 - leg.u) / .25, 0, 1);
+    return t * t * (3 - 2 * t);
   }
 
   get steps(): number { return this.stepsFor(this.coreView.steps); }
@@ -1169,9 +1183,15 @@ export class Evolver {
   }
 
   /** Take the guide's choice, if it has one and that creature is still in the pool. */
-  private guided(): boolean {
+  private guided(reached: Attractor): boolean {
     const stop = this.planned = this.guiding?.take(this.standIn) ?? null;
     const known = stop?.key === undefined ? null : this.byKey(stop.key);
+    // The guide may be late, or the user may have edited the pool mid-trip.
+    const proposed = stop?.born?.newborn.project ?? known?.project;
+    if (known?.key === reached.key || (proposed && sameCreature(proposed, reached.project))) {
+      this.planned = null;
+      return false;
+    }
     if (stop?.born) {
       const { name, newborn } = stop.born;
       this.focus = { key: this.nextKey++, name, project: newborn.project, likes: 1 };
@@ -1190,8 +1210,8 @@ export class Evolver {
    * Usually one in the CURRENT physics family; with chance `familyHop`, one in
    * another -- which makes the next line a deliberate hop.
    */
-  private nextFocus(): void {
-    const previous = this.focus;
+  private nextFocus(reached?: Attractor): void {
+    const previous = reached ?? this.focus;
     // Where the drift is now: the end of the line it is heading for, or -- at
     // the very start -- the family of whatever was on screen.
     const here =
@@ -1201,14 +1221,16 @@ export class Evolver {
           ? familyOf(this.base)
           : null;
     const hop = here === null || this.rng() < this.settings.familyHop;
-    const candidates = this.pool.filter(
-      (x) => x.key !== previous?.key && (hop ? true : familyOf(x.project) === here),
+    // Widen the family before allowing any repeat. In Path 27 use the
+    // original save even when the current frame is a stand-in.
+    const leaving = this.settings.motion === 'path27' ? reached?.project ?? this.base : null;
+    const allMuted = !this.pool.some(x => x.likes > 0);
+    const choices = leaving ? this.pool.filter(x => (allMuted || x.likes > 0) &&
+      x.key !== previous?.key && !sameCreature(x.project, leaving)) : this.pool;
+    const candidates = choices.filter(
+      x => x.key !== previous?.key && (hop || familyOf(x.project) === here),
     );
-    const next =
-      candidates.length > 0
-        ? (pickWeighted(candidates, this.rng, (x) => this.weight(x)) ?? candidates[0]!)
-        : this.pick();
-    this.focus = next;
+    this.focus = pickWeighted(candidates.length ? candidates : choices, this.rng, x => this.weight(x));
     this.focusClock = 0;
   }
 
@@ -1557,6 +1579,22 @@ export class Evolver {
     return this.running && this.leg?.path != null;
   }
 
+  private leave(leg: NonNullable<Evolver['leg']>, arrived: Attractor): boolean {
+    const reached = { ...leg.to, project: leg.saved };
+    if (!this.guided(reached)) this.nextFocus(reached);
+    if (!this.focus) {
+      // Keep this creature alive while the pool contains only copies of it.
+      // Retrying does not register a second arrival or start another birth.
+      leg.waiting = arrived;
+      leg.frame = arrived.project;
+      leg.u = this.w = 1;
+      return false;
+    }
+    this.startLeg(this.focus, arrived);
+    this.leg!.origin = reached;
+    return true;
+  }
+
   /** Travel one leg. Carry any remaining frame time into the next one. */
   private stepPath(dt: number): Project | null {
     const s = this.settings;
@@ -1566,6 +1604,10 @@ export class Evolver {
       this.startLeg(first, null);
     }
     let leg = this.leg!;
+    if (leg.waiting) {
+      if (!this.leave(leg, leg.waiting)) return this.current();
+      leg = this.leg!;
+    }
     // COLD: the particles have gone still. Path mode's whole answer is to
     // hurry on to the favorite ahead (the speed-up below). It never turns
     // back, never abandons the leg, and blames no favorite for the cold.
@@ -1586,7 +1628,6 @@ export class Evolver {
     if (u >= 1) {
       // ARRIVED: every gene on the planned target, then straight on.
       let arrived = leg.to;
-      const reached: Attractor = { ...leg.to, project: leg.saved };
       this.guiding?.saw(leg.saved);
       if (leg.mode === 'path27' && leg.path) {
         this.standIn = leg.to.project;
@@ -1601,10 +1642,8 @@ export class Evolver {
       });
       this.discrete = discreteOf(arrived.project);
       this.cohortColor = this.discrete.colorByCohort ? 1 : 0;
-      if (!this.guided()) this.nextFocus();
-      this.startLeg(this.focus ?? arrived, arrived);
+      if (!this.leave(leg, arrived)) return this.current();
       leg = this.leg!;
-      leg.origin = reached;
       leg.u = Math.min(0.5, u - 1);
       if (leg.core) {
         this.stepCore(leg, leg.core, 0);
@@ -1722,16 +1761,36 @@ export class Evolver {
         this.hashHold = null;
       }
     }
-    const falling = core.phase === 'fall', shown = falling ? leg.here : leg.saved;
+    // Gravity ends on the first sufficient reading. Keep the incoming rule,
+    // colour and momentum continuous while the new controller takes over.
+    const t = core.unfold, target = discreteOf(leg.saved);
+    const changing = leg.fromDiscrete.cohorts !== target.cohorts;
+    const melt = changing ? Math.min(1, Math.abs(2 * t - 1) * 2) : 1;
+    const mix = (a: number, b: number) => a + t * (b - a);
     leg.u = this.w = core.u;
-    leg.frame = shown;
+    leg.frame = t < .5 ? leg.here : leg.saved;
+    if (t > 0 && t < 1) {
+      const a = leg.here.configs[0]!, b = leg.saved.configs[0]!;
+      const config = { ...leg.frame.configs[0]! };
+      for (const key of ['sensorAngleJitter', 'sensorDistanceJitter', 'trailWeight',
+          'gravityForce', 'gravityTrails', 'hazardRate'] as const) config[key] = mix(a[key], b[key]);
+      config.gravityStrafe = t * b.gravityStrafe;
+      leg.frame = makeProject({ ...leg.frame, configs: [config] });
+    }
     this.genes.forEach((g, i) => {
-      g.x = [...geneOf(shown, i)];
+      if (t === 0 || t === 1) g.x = geneOf(leg.frame!, i);
+      else {
+        const a = geneOf(leg.here, i), b = geneOf(leg.saved, i);
+        if (GENES[i]!.label === 'hue') b[0]! -= Math.round(b[0]! - a[0]!);
+        g.x = GENES[i]!.ruleStart !== null ? blendCenter(a, b, t)
+          : a.map((v, k) => mix(v, b[k]!));
+        if (i === MUTATION_GENE) g.x[0]! *= melt;
+      }
       g.v = g.x.map(() => 0);
     });
-    this.discrete = falling ? leg.fromDiscrete : discreteOf(shown);
-    this.cohortColor = falling ? leg.fromCohortColor : this.discrete.colorByCohort ? 1 : 0;
-    this.boundary = falling ? leg.fromBoundary : shown.world.boundaryConditions;
+    this.discrete = t < .5 ? leg.fromDiscrete : target;
+    this.cohortColor = mix(leg.fromCohortColor, target.colorByCohort ? 1 : 0) * melt;
+    this.boundary = t < .5 ? leg.fromBoundary : leg.saved.world.boundaryConditions;
     this.circleAge = null;
   }
 
@@ -1899,6 +1958,7 @@ export class Evolver {
           ? baseConfig.mutationSeed
           : -Math.max(1e-6, Math.abs(baseConfig.mutationSeed));
     const core = this.leg?.core;
+    if (core?.phase === 'emerge' && core.unfold === 0) config['gravityStrafe'] = 0;
     if (core?.phase === 'fall') {
       config['radialGravity'] = true;
       config['gravityStrafe'] = core.pull;

@@ -1051,7 +1051,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
         let dist = length(toward);
         let weight = 1.0 - smoothstep(0.45 * u.birth.w, u.birth.w, dist);
-        strafe_dir = -toward * (u.camera.w * weight / max(1e-7, dist));
+        // Leave a soft seed inside the .03 counting radius. Each particle
+        // has a stable resting distance, uniform by area. Never pull a
+        // particle past its own resting distance, even at a low frame rate.
+        let rest = 0.022 * sqrt(hash(vec2f(f32(index), 3.17)));
+        let tick = u.camera.w * 0.01 / sqrt_world_size * gravity_expand(cfg_gravity_strafe(config));
+        let soften = clamp((dist - rest) / max(0.016, tick), 0.0, 1.0);
+        strafe_dir = -toward * (u.camera.w * weight * soften / max(1e-7, dist));
         let drive = mix(1.0, u.camera.z, weight);
         force *= drive;
         strafe *= drive;

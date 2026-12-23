@@ -5,6 +5,7 @@ import { conceive, conceiveWild } from './genes.js';
 import { TRAITS, forecast, inUnits, portrait } from './predictor.js';
 import { Judge, contrast, distance, pull } from './judge.js';
 import { coreBorn } from './coreBorn.js';
+import { sameCreature } from './identity.ts';
 import { foresee, ride27 } from '../evolve/path27.js';
 
 /** A wild one fails the rehearsal more often, so more of them get a turn. */
@@ -156,16 +157,20 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
  */
 export function nextStop(ask, grow, rng = Math.random) {
   const judge = new Judge(ask);
+  // The outgoing save can differ from its Path 27 stand-in. Exclude all
+  // copies from the next destination, but keep them as potential parents.
+  const leaving = ask.pool.find(p => p.key === ask.leaving)?.project ?? ask.from;
+  const pool = ask.pool.filter(p => p.key !== ask.leaving && !sameCreature(p.project, leaving));
   if (ask.core) {
     // Nothing to rehearse: there is no crossing. Any physics family will do.
-    const clumps = ask.pool.filter(p => p.likes > 0 && p.key !== ask.leaving && coreBorn(p.project));
+    const clumps = pool.filter(p => p.likes > 0 && coreBorn(p.project));
     if (clumps.length) return { key: choose(clumps, clumps.map(p => p.likes * pull(judge, p.z)), rng).key, core: true, turn: { share: 1, order: 0 }, passedOver: [] };
   }
   if (ask.fresh && grow) {
     const born = breed(ask, judge, grow, rng);
-    if (born) return { born, turn: born.turn, passedOver: [] };
+    if (born && !sameCreature(born.project, leaving)) return { born, turn: born.turn, passedOver: [] };
   }
-  const all = company(ask, 2).filter(p => p.key !== ask.leaving);
+  const all = company({ ...ask, pool }, 1);
   const weights = all.map(p => p.likes * pull(judge, p.z)), passedOver = [];
   let best = null;
   for (let n = 0; n < TRIES && all.length; n++) {

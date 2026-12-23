@@ -8,7 +8,7 @@ import { forecastProject, TRAITS } from '../creatures/predictor.js';
 import { nextStop, type Ask } from '../creatures/breeder.js';
 import { makeProject, type Project } from '../project/project.ts';
 import { gathering } from './gathering.ts';
-import { concentration, gatheredIn, sampleCore } from '../telemetry/gathered.ts';
+import { concentration, gatheredIn, remaining, sampleCore } from '../telemetry/gathered.ts';
 import { Core, FAST, pullSetting } from './core.ts';
 import { Evolver, familyOf } from './evolve.ts';
 
@@ -58,8 +58,15 @@ test('gravity releases at 1x, the creature stays fast and the next crossing ease
   assert.equal(ev.steps, 1);
   assert.notEqual(ev.subject?.name, 'Flies');
 
-  const out = play(ev, () => ev.core!.phase === 'emerge').configs[0]!;
-  assert.equal(out.gravityStrafe, 0);
+  const release = play(ev, () => ev.core!.phase === 'emerge').configs[0]!;
+  assert.equal(release.gravityStrafe, 0);
+  assert.deepEqual([...release.rule], [...falling.rule]);
+  assert.equal(release.colorOffset, falling.colorOffset);
+  assert.equal(release.globalForceMult, falling.globalForceMult);
+  const halfway = play(ev, () => ev.core!.unfold >= .5).configs[0]!;
+  assert.notDeepEqual([...halfway.rule], [...release.rule]);
+  assert.notDeepEqual([...halfway.rule], [...flies.configs[0]!.rule]);
+  const out = play(ev, () => ev.core!.unfold === 1).configs[0]!;
   assert.deepEqual([...out.rule], [...flies.configs[0]!.rule]);
   for (const k of ['globalForceMult', 'drag', 'strafePower', 'axialForce', 'lateralForce', 'sensorGain', 'sensorAngle', 'sensorDistance', 'cohorts', 'colorOffset'] as const) {
     assert.equal(out[k], flies.configs[0]![k], k);
@@ -155,7 +162,7 @@ test('the physical pull starts at zero and takes four seconds to build', () => {
       rates.push(perTick * scale * ran * fps);
     }
     const max = rates.at(-1)!;
-    assert.ok(max > .48 && max < .51);
+    assert.ok(max > .26 && max < .27);
     assert.ok(rates[fps - 1]! < .11 * max);
     assert.ok(Math.abs(rates[2 * fps - 1]! / max - .5) < 1e-5);
     assert.ok(rates.every((v, i) => !i || v >= rates[i - 1]! - 1e-8));
@@ -219,7 +226,7 @@ test('playback holds for a second after release and rises across formation into 
 test('missing readings still use the creature target and an unchanging reading cannot trap the fall', () => {
   const frames = (goal: number, gathered: number | null) => {
     const c = new Core(280, 10, goal);
-    for (let i = 1; i <= 620; i++) {
+    for (let i = 1; i <= 860; i++) {
       if (c.step(1 / 60, c.steps(1, FAST), { steps: 1, sqrtWorldSize: 1, gathered })) {
         assert.equal(c.pull, 0);
         return i;
@@ -228,7 +235,7 @@ test('missing readings still use the creature target and an unchanging reading c
     throw new Error('unbounded fall');
   };
   assert.ok(frames(.15, null) < frames(.97, null));
-  assert.ok(frames(.97, 0) >= 600);
+  assert.ok(frames(.97, 0) >= 830);
 });
 
 const camera = (spherical = false) => ({
@@ -248,7 +255,7 @@ test('the field follows a curve, expands according to demand, then clears', () =
   const b = advance(), d = advance();
   const [x, y] = a.center;
   const area = (b.center[0] - x) * (d.center[1] - y) - (b.center[1] - y) * (d.center[0] - x);
-  assert.ok(Math.abs(area) > .005);
+  assert.ok(Math.abs(area) > .00005);
   assert.ok(d.radius < point(big)!.radius && d.radius < 1);
   assert.ok(d.quiet < .03);
   c.step(1 / 60, FAST, { ...v, gathered: .05 });
@@ -256,6 +263,42 @@ test('the field follows a curve, expands according to demand, then clears', () =
   assert.ok(point(big));
   assert.equal(Object.keys(gathering).length, 28);
   assert.ok(Object.values(gathering).every(([m, n]) => m > 0 && m <= n && n <= .97));
+});
+
+test('gravity waits for one frozen trail, then releases completely while the local drive recovers', () => {
+  const c = new Core(280, 12, .15);
+  const v = { steps: 1, sqrtWorldSize: 1, gathered: 0 };
+  const field = () => c.field(camera(), [512, 1024], true);
+  assert.equal(c.requestTrail(), true);
+  assert.equal(c.requestTrail(), false);
+  c.step(.1, 1, v);
+  assert.equal(c.pull, 0);
+  assert.equal(field(), null);
+  c.follow({ spherical: false, point: d => [d, d * d, 0] });
+  for (let i = 0; i < 270; i++) c.step(1 / 60, 1, v);
+  const before = field()!;
+  assert.ok(before.center[0] > .05 && before.center[1] === before.center[0] ** 2);
+  c.follow({ spherical: false, point: () => [1, 1, 0] });
+  assert.deepEqual(field()!.center, before.center);
+  c.step(.01, 1, { ...v, gathered: .15 });
+  assert.equal(field(), null);
+  assert.equal(c.pull, 0);
+  assert.equal(c.recovery(false)!.pullScale, 0);
+  assert.equal(c.recovery(false)!.quiet, before.quiet);
+  c.step(.625, 1, v);
+  assert.ok(Math.abs(c.recovery(false)!.quiet - .51) < .001);
+  c.step(.625, 1, v);
+  assert.equal(c.recovery(false), null);
+});
+
+test('the gap to the closest sufficient group slows the pull before critical mass', () => {
+  const ds = new Float32Array([.03 ** 2, .07 ** 2, 1, .012 ** 2]);
+  assert.ok(Math.abs(remaining(ds, .75, false) - .04) < 1e-6);
+  assert.equal(remaining(ds, .25, false), 0);
+  const slow = new Core(280, 10, .75), fast = new Core(280, 10, .75);
+  for (let i = 0; i < 240; i++) for (const c of [slow, fast])
+    c.step(1 / 60, 1, { steps: 1, sqrtWorldSize: 1, gathered: .2, gap: c === slow ? .02 : .4 });
+  assert.ok(slow.pull > 0 && slow.pull < fast.pull);
 });
 
 test('the probe follows the source through a flat seam and the native sphere chart', () => {

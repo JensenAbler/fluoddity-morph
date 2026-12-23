@@ -169,6 +169,7 @@ import { MotionTrace } from '../telemetry/motionTrace.ts';
 import type { Soundscape } from '../sound/soundscape.ts';
 import { TemperatureProbe } from '../telemetry/temperature.ts';
 import { GatheredProbe } from '../telemetry/gathered.ts';
+import { TrailProbe } from '../telemetry/birthTrail.ts';
 import { HueAnchor } from '../telemetry/hueAnchor.ts';
 import { Heat, dyingScore, heatConfig, heatWorld } from '../telemetry/heat.ts';
 import { ReversalGuard, guardConfig } from '../telemetry/reversalGuard.ts';
@@ -500,6 +501,7 @@ export class Orchestrator implements CommandBus {
   /** Critical mass, measured only while something is falling (evolve/core.ts). */
   private gathered: GatheredProbe | null = null;
   private wasFalling = false;
+  private birthTrail: TrailProbe | null = null;
   private probesEnabled = readToggle('fm-probes');
 
   /**
@@ -1058,6 +1060,7 @@ export class Orchestrator implements CommandBus {
         sqrtWorldSize: this.system.sqrtWorldSize,
         gathered: this.wasFalling ? this.gathered?.value ?? null : null,
         nearby: this.wasFalling ? this.gathered?.nearby ?? null : null,
+        gap: this.wasFalling ? this.gathered?.gap ?? null : null,
         concentration: this.wasFalling ? this.gathered?.initial ?? null : null,
       });
       if (this.temperatureProbe !== null && this.evolver.arrivals !== this.seenArrivals) {
@@ -1172,9 +1175,12 @@ export class Orchestrator implements CommandBus {
     this.system.coast = this.prefs.glide ? 0.9975 : 0;
     this.system.pathCircle = this.evolver.pathCircle;
     const core = this.evolver.core;
-    const birth = core?.field(this.camera.state, this.system.canvasSize,
-      this.project.world.boundaryConditions === BC.WRAP) ?? null;
-    this.system.birth = birth;
+    if (this.evolver.running && this.evolver.settings.cores > 0)
+      this.birthTrail ??= new TrailProbe(this.device);
+    const wrapBirth = this.project.world.boundaryConditions === BC.WRAP;
+    const snapshot = this.birthTrail && core?.requestTrail();
+    const birth = core?.field(this.camera.state, this.system.canvasSize, wrapBirth) ?? null;
+    this.system.birth = birth ?? core?.recovery(visible.spherical) ?? null;
     const at = sampleAt(schedule);
 
     const config = selectedConfig(this.project);
@@ -1275,6 +1281,9 @@ export class Orchestrator implements CommandBus {
 
     beginTimedFrame();
     const encoder = this.device.createCommandEncoder({ label: 'frame' });
+    // Capture before physics can deposit a single trail from the new pull.
+    if (snapshot && core) this.birthTrail!.capture(encoder, this.system.currentCanvasTextureObject(),
+      this.camera.state, wrapBirth, trail => core.follow(trail));
     if (!holdingSettled) this.camera.clearAccumulator(encoder);
 
     // 3. THE FIELD, ONCE PER RENDERED FRAME, ABOVE THE PHYSICS LOOP.
@@ -1424,7 +1433,7 @@ export class Orchestrator implements CommandBus {
       letterSystem ? NO_OVERLAYS : this.overlayState(),
     );
     // THE PICTURE, exactly as presented this frame (pictureProbe.ts).
-    if (!this.paused && this.probesEnabled && !this.camera.state.sphere.enabled) {
+    if (!this.paused && ((this.probesEnabled && !this.camera.state.sphere.enabled) || (this.sound?.on && !letterSystem))) {
       this.pictureProbe ??= new PictureProbe(this.device);
       this.pictureProbe.record(encoder, this.surface.context.getCurrentTexture(), performance.now());
     }
@@ -1539,6 +1548,7 @@ export class Orchestrator implements CommandBus {
     afterTimedSubmit();
     this.temperatureProbe.afterSubmit(performance.now());
     this.gathered?.afterSubmit();
+    if (snapshot) this.birthTrail?.afterSubmit();
     this.pictureProbe?.afterSubmit(performance.now());
     if (this.motionTrace) {
       if (!this.evolver.running || document.hidden || visible.spherical) this.motionTrace.clear();
@@ -1563,6 +1573,9 @@ export class Orchestrator implements CommandBus {
         offset: this.appearanceOffset,
         byCohort: config.colorByCohort ? 1 - this.cohortFade : 0,
         steps: this.system.physicsSteps,
+        transition: this.evolver.transition,
+        glow: this.pictureProbe?.value.glow,
+        cohorts: config.cohorts,
         dt: frameDt,
         arrivals: this.evolver.arrivals,
       });

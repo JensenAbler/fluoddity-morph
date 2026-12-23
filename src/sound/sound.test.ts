@@ -189,6 +189,42 @@ test('a burst gets one spatial grain and rests before the next, even with every 
   assert.equal(scene.hear(reading(3, 0), look, 2, .05).grain, null);
 });
 
+test('measured travel, encounters and rendered highlights are independent controls', () => {
+  function sample(step: number, opposing: boolean, glow = 1, transition = 1) {
+    const scene = new Scene(dice(17));
+    const frame = reading(0, 0, 0);
+    const view = { ...look, glow, transition };
+    for (let k = 0; k < VOICES * PER_VOICE; k++) {
+      const p = BODIES_AT + k * BODY;
+      frame[p] = .15 + .09 * ((k >> 1) % 8);
+      frame[p + 1] = .10 + .07 * (k >> 4);
+    }
+    scene.hear(frame, view, 0, .05);
+    for (let k = 0; k < VOICES * PER_VOICE; k++)
+      frame[BODIES_AT + k * BODY]! += opposing && (k & 1) ? -step : step;
+    return scene.hear(frame, view, .05, .05).nature;
+  }
+  const glide = sample(.009, false), collide = sample(.009, true);
+  assert.ok(Math.abs(glide[5]! - collide[5]!) < .01);
+  assert.ok(glide[7]! < .01 && collide[7]! > .95);
+  assert.ok(collide[1]! > glide[1]! + .18 && collide[3]! > glide[3]!);
+  assert.ok(sample(.002, true)[6]! < collide[6]! * .55);
+  const dim = sample(.009, true, .025);
+  assert.ok(dim[6]! < collide[6]! * .7);
+  assert.ok(dim.slice(0, 4).every((v, i) => v < collide[i]!));
+  assert.ok(sample(.009, true, 1, 0)[3]! < collide[3]! * .5);
+  assert.ok(sample(0, false).slice(0, 4).every(x => x === 0));
+});
+
+test('a stationary field stays quiet when only the globe camera moves', () => {
+  const scene = new Scene(dice(16));
+  const frame = reading(1);
+  scene.hear(frame, { ...look, globe: true, project: projectGlobe(0, 0) }, 0, .05);
+  const m = scene.hear(frame, { ...look, globe: true, project: projectGlobe(.25, .2) }, .05, .05);
+  assert.equal(m.nature[5], 0);
+  assert.equal(m.nature[6], 0);
+});
+
 test('one colour taking over from another is an event, once', () => {
   const scene = new Scene(dice());
   const seen: string[] = [];
@@ -298,6 +334,7 @@ test('SynthEvolve leads both ears during bursts and stays phase locked across ar
     if (block % 19 === 0) {
       const m = scene.hear(reading(block % 2 ? 3.5 : 0.5, 0.004), look, block / 375, 0.05);
       m.modulation.fill(0);
+      m.nature.set([0, 0, 0, 0, 0, 0, 1, 1]);
       machine.port.onmessage({ data: { ...m, lead } });
     }
     if (block === 850) machine.port.onmessage({ data: { hits: scene.arrived(2.3) } });
@@ -327,6 +364,7 @@ test('the audio output plays distinct gated octaves on both axes, without waitin
   flower.advance(0, 0, 0, 0);
   m.lead = flower.lead(1, 0, 1);
   m.modulation.fill(0);
+  m.nature.set([0, 0, 0, 0, 0, 0, 1, 1]);
   const channels = [new Float32Array(128), new Float32Array(128)];
   // 110 Hz root, 5:4 shape. Over one up/down cycle the upper notes
   // should be audible for 200 ms each, with a gap before the next note.

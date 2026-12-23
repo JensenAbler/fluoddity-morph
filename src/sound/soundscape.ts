@@ -35,6 +35,9 @@ export interface Heard {
   readonly steps: number;
   readonly dt: number;
   readonly arrivals: number;
+  readonly transition: number;
+  readonly glow?: number | undefined;
+  readonly cohorts: number;
 }
 
 export class Soundscape {
@@ -170,11 +173,15 @@ export class Soundscape {
     const look: Look = {
       sensitivity: frame.sensitivity, offset: frame.offset, byCohort: frame.byCohort, project,
       // The probe reports world-size-corrected step velocity; this makes it a speed.
-      pace: this.stepRate,
+      pace: this.stepRate, transition: frame.transition, glow: frame.glow,
+      layout: frame.system.entityCount * 1000 + frame.cohorts,
+      globe: orbit.enabled,
     };
     this.probe.observe(frame.system, frame.wraps, now, (reading) => {
       if (!this.wanted || this.node === null) return;
-      const at = performance.now() / 1000;
+      // Use the time at which the positions were sampled. Readback latency
+      // can vary independently of the speed on screen.
+      const at = now / 1000;
       const dt = this.heardAt > 0 ? Math.min(0.5, at - this.heardAt) : 0.05;
       this.heardAt = at;
       const sound = this.scene.hear(reading, look, at, dt);

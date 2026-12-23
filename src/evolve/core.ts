@@ -1,5 +1,7 @@
 import { BirthPath, type BirthField, type BirthView } from '../particleSystem/birthField.ts';
 
+import type { Trail } from '../telemetry/birthTrail.ts';
+
 /**
  * The core: how a creature that only lives when it starts from a dense clump
  * gets on screen unchanged.
@@ -19,7 +21,7 @@ export const FAST = 8;
 /** Slow phones get fewer. Under this the emergence would outlast a leg. */
 const LEAST = 3;
 const PULL_IN = 4, HOLD = 1, RISE = 4, RETURN = 4;
-const FALL = 5.5, FALL_MOST = 10;
+const FALL = 8, FALL_MOST = 14, UNFOLD = 1.25;
 /** Conservative limit for a creature without reliable release trials. */
 const FULL = 0.97;
 /** How much of the old creature's own push is left at the bottom of the fall. */
@@ -35,6 +37,8 @@ export interface CoreView {
   gathered: number | null;
   /** A wider ring, used only to approach the threshold gently. */
   nearby?: number | null;
+  /** Distance to the last particle we need, beyond the counting radius. */
+  gap?: number | null;
   /** Concentration before the pull changed the field. */
   concentration?: number | null;
 }
@@ -53,6 +57,34 @@ export class Core {
   clock = 0;
   ticks = 0;
   private path?: BirthPath;
+  private trail: Trail | null = null;
+  private waiting = 0;
+  private requested = false;
+  private lastField: BirthField | null = null;
+
+  /** Only one picture per birth, taken before the first gravity step. */
+  requestTrail(): boolean {
+    if (this.requested || this.phase !== 'fall') return false;
+    this.requested = true;
+    this.waiting = .75;
+    return true;
+  }
+
+  follow(trail: Trail | null): void {
+    if (this.waiting <= 0) return;
+    this.trail = trail;
+    this.waiting = 0;
+  }
+
+  /** Leave the incoming controller intact on the release frame. */
+  get unfold(): number { return smooth(this.released / UNFOLD); }
+
+  /** No gravitational displacement after release. Only the local reduction
+   * of the particles' own drive fades out, at the last measured position. */
+  recovery(spherical: boolean): BirthField | null {
+    if (this.phase === 'fall' || this.unfold >= 1 || this.lastField?.spherical !== spherical) return null;
+    return { ...this.lastField, quiet: 1 + (this.lastField.quiet - 1) * (1 - this.unfold), pullScale: 0 };
+  }
   private readonly bearing: number;
   private released = 0;
   private pullScale = 1;
@@ -77,6 +109,10 @@ export class Core {
 
   /** One frame. Only the first frame with the new creature returns true. */
   step(dt: number, ran: number, view: CoreView, fast = FAST, departing?: Core | null): boolean {
+    if (this.waiting > 0) {
+      this.waiting = Math.max(0, this.waiting - dt);
+      return false;
+    }
     if (this.phase !== 'fall') this.released += dt;
     this.clock += dt;
     this.ticks += ran;
@@ -103,12 +139,13 @@ export class Core {
       // Ease the physical displacement, then invert the shader's logarithmic
       // slider. Slow near the measured threshold to limit readback overshoot.
       const left = this.critical - (view.nearby ?? view.gathered ?? 0);
-      const brake = view.gathered === null ? 1 : 0.45 + 0.55 * smooth(left / Math.min(0.16, this.critical));
-      const speed = (0.25 + 0.25 * Math.sqrt(this.critical)) * this.peak * brake;
+      const room = view.gap == null ? smooth(left / Math.min(.16, this.critical)) : smooth(view.gap / .23);
+      const brake = view.gathered === null ? 1 : .38 + .62 * room;
+      const speed = (.112 + .156 * Math.sqrt(this.critical)) * this.peak * brake;
       const steps = (departing ?? this).steps(view.steps, fast);
       // At 1x a single tick can exceed the slider's range. Preserve the
       // distance per second locally, capped inside the probe's .03 radius.
-      const travel = Math.min(speed * dt, 0.022 * steps);
+      const travel = Math.min(speed * dt, 0.021 * steps);
       this.pullScale = Math.max(1, travel * view.sqrtWorldSize / (0.005 * steps));
       this.travel += travel;
       this.setting = pullSetting(travel / steps, view.sqrtWorldSize);
@@ -140,13 +177,17 @@ export class Core {
   /** The reach starts local and widens only while the measured seed is insufficient.
    * Advance along the curve mostly by travel, so even a gentle pull can keep up. */
   field(view: BirthView, size: readonly [number, number], wrap: boolean): BirthField | null {
-    if (this.phase !== 'fall') return null;
+    if (this.phase !== 'fall' || this.waiting > 0) return null;
     if (this.path?.spherical !== view.sphere.spherical) this.path = new BirthPath(view);
     const halfWidth = Math.sqrt(size[0] / size[1]);
-    const angle = this.bearing + .18 * this.clock + 1.48 * this.travel;
+    // Travel along the frozen ridge slowly enough for the seed to follow.
+    // The fallback orbit also slows as the remaining gap closes.
+    const center = this.trail?.spherical === view.sphere.spherical
+      ? this.trail.point(.21 * this.travel)
+      : this.path.point(this.bearing + 1.42 * this.travel, halfWidth);
     const demand = Math.sqrt(this.critical);
     const radius = .28 + (.16 + 1.48 * demand) * this.peak + 1.05 * demand * smooth((this.clock - PULL_IN) / 3.5);
-    return { center: this.path.point(angle, halfWidth), radius, quiet: this.quiet, pullScale: this.pullScale,
+    return this.lastField = { center, radius, quiet: this.quiet, pullScale: this.pullScale,
       spherical: this.path.spherical, halfWidth, wrap };
   }
 

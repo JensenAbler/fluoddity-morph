@@ -43,12 +43,37 @@ export interface PictureReading {
   readonly change?: number;
   /** Colourfulness-weighted colour spread of the picture. Absent when nothing is colourful. */
   readonly spread?: number;
+  /** Strength of the brightest patches in the displayed frame. */
+  readonly glow?: number;
   /** `performance.now()` of the reading. */
   readonly sampledAt?: number;
 }
 
 function clamp01(x: number): number {
   return Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0;
+}
+
+/** Brightest supported patch after bloom and tone mapping. Every cell is
+ * already the mean of nine samples. Trim the single brightest outlier
+ * and keep colour-saturated peaks, including those on a dark sphere. */
+export function pictureGlow(rgba: Float32Array): number {
+  const brightest = new Float32Array(6);
+  let sum = 0;
+  const n = Math.floor(rgba.length / 4);
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(clamp01(rgba[4 * i]!), clamp01(rgba[4 * i + 1]!), clamp01(rgba[4 * i + 2]!));
+    sum += v;
+    if (v <= brightest[5]!) continue;
+    let j = 5;
+    while (j > 0 && v > brightest[j - 1]!) {
+      brightest[j] = brightest[j - 1]!;
+      j--;
+    }
+    brightest[j] = v;
+  }
+  const peak = (brightest[1]! + brightest[2]! + brightest[3]! + brightest[4]! + brightest[5]!) / 5;
+  // Uniform washes carry less detail than a pool of light on a dark ground.
+  return clamp01((peak - .075) / .55) * (.35 + .65 * clamp01((peak - sum / Math.max(1, n)) / .22));
 }
 
 /** Which cells are lit, from an rgba grid (0..1 display values). */
@@ -230,6 +255,6 @@ export class PictureProbe {
     while (this.history.length > 2 && nowMs - this.history[1]!.at >= CHANGE_WINDOW_MS) this.history.shift();
     const old = this.history[0]!;
     const change = nowMs - old.at >= CHANGE_WINDOW_MS * 0.75 ? pictureChange(old.mask, mask) : this.latest.change;
-    this.latest = { change, spread: pictureSpread(rgba), sampledAt: nowMs };
+    this.latest = { change, spread: pictureSpread(rgba), glow: pictureGlow(rgba), sampledAt: nowMs };
   }
 }

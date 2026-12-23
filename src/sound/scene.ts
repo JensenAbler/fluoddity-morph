@@ -15,6 +15,7 @@
 
 import { RULE_FLOATS, WAVE, brainWave, fitLoop, makeLoop, swing, type Loop } from './brain.ts';
 import { BANDS, addToBands, lightHz } from './light.ts';
+import { Activity } from './activity.ts';
 import { SynthEvolve, type Lead } from './synthEvolve.ts';
 
 export const VOICES = 8;
@@ -38,6 +39,10 @@ export interface Look {
   readonly project: Project;
   /** World units of travel per second, per unit of step velocity. */
   readonly pace: number;
+  readonly layout?: number;
+  readonly globe?: boolean;
+  readonly transition?: number;
+  readonly glow?: number | undefined;
 }
 
 export type EventKind = 'line' | 'ignite' | 'freeze' | 'burst' | 'sink' | 'arrive';
@@ -61,6 +66,8 @@ export interface Sound {
   /** Per line: level, seconds per lap, which way across the stereo field. */
   scan: Float32Array;
   lead: Lead;
+  /** Rainstick, bamboo, water, marbles, pan, motion, master activity, interaction. */
+  nature: Float32Array;
   /** Strongest nearby firing, when there is room for one. */
   grain: { hz: number; level: number; pan: number; rising: boolean } | null;
   events: number[];
@@ -101,10 +108,12 @@ export class Scene {
   private registerAt = -Infinity;
   private started = -1;
   private readonly synth: SynthEvolve;
+  private readonly activity: Activity;
   private nextGrain = 0;
 
   constructor(random: () => number = Math.random) {
     this.synth = new SynthEvolve(random);
+    this.activity = new Activity(VOICES * PER_VOICE, random);
   }
 
   /** `now` in seconds. `dt` since the last reading, for easing. */
@@ -151,6 +160,7 @@ export class Scene {
       // particle is sampled every time, so this is one neuron-burst, not two
       // different particles being compared.
       const jump = this.lastCohort[k] === cohort ? Math.abs(signal - this.lastSignal[k]!) : 0;
+      this.activity.observe(k, r, p, this.spot, look, dt, v, jump);
       const rising = signal > this.lastSignal[k]!;
       this.lastSignal[k] = signal;
       this.lastCohort[k] = cohort;
@@ -164,14 +174,18 @@ export class Scene {
         }
       }
     }
+    const nature = this.activity.mix(look, now, dt);
     // Whatever it is doing when listening starts is its habit, not an event.
     if (opening) this.pace = this.habit = speed;
     const spread = 1 - Math.hypot(sx, sy);
-    const lively = clamp(speed / (speed + 0.09), 0, 1);
+    const lively = nature[5]!;
 
     // Keep the uneven spacing of real firings. All of them move the phrase,
     // even during the short rest between audible particles.
-    if (grain) this.nextGrain = now + .28 + .36 * (1 - grain.level) + .16 * Math.abs(grain.pan);
+    if (grain) {
+      grain.level *= (.38 + .62 * nature[7]!) * (.4 + .6 * (look.glow ?? .45));
+      this.nextGrain = now + .23 + .35 * (1 - nature[7]!) + .16 * Math.abs(grain.pan);
+    }
     const synth = this.synth;
     synth.advance(dt, lively, spread, Math.min(1, fired / (total * Math.max(0.01, dt) * 2)));
 
@@ -260,7 +274,7 @@ export class Scene {
       voices, waves, fresh, bands: out, modulation: synth.modulation.slice(), bodyHz: synth.bodyHz,
       ...this.scan(r, lively, dt),
       lead: synth.lead(lively, 0.75 * steering + 0.25 * sy, response),
-      grain, events, motion: lively, cold,
+      nature, grain, events, motion: lively, cold,
     };
   }
 
