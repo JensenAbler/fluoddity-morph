@@ -2,7 +2,9 @@
 
 Sphere opens on a single surface. Choose **Show depth** in the depth panel to raise the particles, or load a saved mix. Shared mixes retain their depth setting.
 
-Tap the sphere to mutate without changing the orbit. Drag to turn it, then flick to let it coast in the direction of release. Slow down or pause before lifting to stop the orbit. Pinch to zoom.
+Tap the sphere to mutate without changing the orbit. Drag to turn it and pinch to zoom. A fast flick settles into a steady orbit of one turn every 52 seconds. A lighter flick coasts to a stop. Drag and pause before lifting to stop immediately.
+
+Use **Depth → More controls → Orbit threshold** to set the release speed needed for continuous orbit. The slider starts at 700 pixels per second. Lower it to trigger more easily. The panel shows your last flick speed, measured before zoom. This browser remembers the threshold separately from depth mixes.
 
 Tap during immersive playback or on a curved surface. A gust moves the particles near your finger and tapers off just beyond twice the mutation radius on a typical screen. Its impulse follows the surface and preserves existing momentum. The light continues across the scene for up to 1.85 seconds. Paused frames and flat editing retain the visual wave alone.
 

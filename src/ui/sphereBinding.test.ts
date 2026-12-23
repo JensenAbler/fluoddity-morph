@@ -83,7 +83,27 @@ test('only a recent single-finger flick launches an orbit', () => {
     const left = orbit.yaw;
     orbit.advance(.1);
     assert.ok(orbit.yaw < left);
-    assert.equal(taps, 2);
+    assert.equal(orbit.lastFlick, 1500);
+    orbit.advance(7);
+    assert.ok(orbit.spinning);
+    // A mutation leaves the ongoing orbit intact.
+    send('down', 100, 1300);
+    send('up', 100, 1350);
+    assert.equal(taps, 3);
+    assert.ok(orbit.spinning);
+    // Same screen-space speed with different zoom and threshold.
+    for (const [time, threshold] of [[1400, 800], [1600, 500]] as const) {
+      orbit.orbitThreshold = threshold;
+      orbit.magnify(2);
+      send('down', 100, time);
+      send('move', 114, time + 20);
+      send('up', 130, time + 50);
+      assert.equal(orbit.lastFlick, 600);
+      assert.ok(orbit.spinning);
+      orbit.advance(7);
+      assert.equal(orbit.spinning, threshold < 600);
+    }
+    assert.equal(taps, 3);
   } finally {
     delete g['window'];
     delete g['document'];

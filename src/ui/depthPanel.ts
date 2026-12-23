@@ -1,10 +1,12 @@
 import { depthFields, CURVES, DEPTH_PRESETS, SOURCES, shuffleDepth, validMix, type DepthMix } from '../camera/depth.ts';
+import { ORBIT_THRESHOLD } from '../camera/sphere.ts';
 import type { CameraState } from '../camera/cameraState.ts';
 import { parseDepthCode, type DepthLog } from '../telemetry/sphereDepth.ts';
 import { depthShareUrl, parseSharedSpeed, shareDepth } from './depthShare.ts';
 import './depthPanel.css';
 
 const STORAGE = 'fluoddity.sphere.mixes.v1';
+const ORBIT_STORAGE = 'fluoddity.sphere.orbitThreshold.v1';
 interface Saved { name: string; mix: DepthMix }
 function loadMixes(): Saved[] {
   try {
@@ -28,6 +30,13 @@ export function bindDepth(params: URLSearchParams, player: {
   const orbit = player.cameraState.sphere;
   const log = player.depthLog;
   const depth = orbit.depth;
+  // A gesture preference belongs to this browser, independent of any mix.
+  const { min, max, step } = ORBIT_THRESHOLD;
+  try {
+    const value = Number(localStorage.getItem(ORBIT_STORAGE));
+    if (value >= min && value <= max && (value - min) % step === 0)
+      orbit.orbitThreshold = value;
+  } catch { /* Keep the default when storage is unavailable. */ }
   const saved = loadMixes();
   const id = params.get('depth');
   const requested = DEPTH_PRESETS.find(p => p.id === id);
@@ -93,6 +102,12 @@ export function bindDepth(params: URLSearchParams, player: {
       </div>
       <div role="status" class="depth-status"></div>
       <div id="depth-details" hidden>
+        <label for="orbit-threshold">Orbit threshold
+          <input type="range" id="orbit-threshold" min="${min}" max="${max}" step="${step}"
+            aria-label="Orbit threshold" aria-describedby="orbit-hint">
+          <output for="orbit-threshold" data-orbit-value></output>
+        </label>
+        <p id="orbit-hint">Flick faster to keep orbiting. Slower flicks come to rest.<span data-last-flick></span></p>
         <label>Response<select data-source="curve"></select></label>
         <label>Gain<input type="range" data-slider="gain" min="0.1" max="6" step="0.1"><output data-value="gain"></output></label>
         <label><span data-angle>Angle</span><input type="range" data-slider="angle" min="0" max="360"><output data-value="angle"></output></label>
@@ -115,6 +130,24 @@ export function bindDepth(params: URLSearchParams, player: {
   const more = find('[data-more]');
   const details = find('#depth-details');
   status.textContent = message;
+  const threshold = find<HTMLInputElement>('#orbit-threshold');
+  const thresholdValue = find<HTMLOutputElement>('[data-orbit-value]');
+  const lastFlick = find('[data-last-flick]');
+  let shownFlick: number | null = null;
+  const showThreshold = () => {
+    threshold.value = String(orbit.orbitThreshold);
+    thresholdValue.value = threshold.value + ' px/s';
+    threshold.setAttribute('aria-valuetext', threshold.value + ' pixels per second');
+  };
+  showThreshold();
+  threshold.oninput = () => {
+    orbit.orbitThreshold = threshold.valueAsNumber;
+    showThreshold();
+  };
+  threshold.onchange = () => {
+    try { localStorage.setItem(ORBIT_STORAGE, String(orbit.orbitThreshold)); }
+    catch { /* The slider still works for this visit. */ }
+  };
   const history: { mix: DepthMix; bypass: boolean }[] = [];
   const remember = () => {
     history.push({ mix: { ...depth.mix }, bypass: depth.bypass });
@@ -272,6 +305,10 @@ export function bindDepth(params: URLSearchParams, player: {
     if (orbit.spherical && player.showingTrailMap) depth.open = false;
     if (host.hidden === orbit.spherical) host.hidden = !orbit.spherical;
     if (orbit.spherical && depth.open) {
+      if (!details.hidden && orbit.lastFlick !== null && orbit.lastFlick !== shownFlick) {
+        shownFlick = orbit.lastFlick;
+        lastFlick.textContent = ' Last flick ' + Math.round(shownFlick) + ' px/s.';
+      }
       const label = player.preferences.physicsSteps + '×';
       if (rate.textContent !== label) rate.textContent = label;
     }

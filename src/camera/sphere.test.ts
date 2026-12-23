@@ -16,7 +16,7 @@ test('globe camera is independent and never changes the saved flat view', () => 
   globe.advance(1);
   assert.equal(globe.yaw, 0);
   assert.equal(globe.spinning, false);
-  globe.flick(1, 0);
+  globe.flick(1, 0, 400);
   globe.advance(1);
   assert.ok(globe.yaw > 0);
   globe.held = true;
@@ -44,7 +44,7 @@ test('a flick coasts in both directions and settles independently of frame rate'
   const arcs = [30, 60, 120].map(fps => {
     const s = new SphereOrbit();
     s.toggle('sphere');
-    s.flick(-2, .7);
+    s.flick(-2, .7, 550);
     s.advance(1 / fps);
     const start = s.yaw;
     assert.ok(start < 0 && s.pitch > .18);
@@ -63,16 +63,61 @@ test('a flick coasts in both directions and settles independently of frame rate'
   assert.ok(Math.max(...arcs) - Math.min(...arcs) < 1e-10);
 });
 
+test('a fast flick settles into the original 52-second orbit in either direction', () => {
+  for (const fps of [30, 60, 120]) {
+    for (const direction of [-1, 1]) {
+      const s = new SphereOrbit();
+      s.toggle('sphere');
+      s.flick(direction * 4, .45, 900);
+      // Tuning the threshold affects the next release, never the current arc.
+      s.orbitThreshold = 1200;
+      let previous = Infinity;
+      for (let frame = 0; frame < 6 * fps; frame++) {
+        const before = s.yaw;
+        s.advance(1 / fps);
+        const rate = (s.yaw - before) * fps * direction;
+        assert.ok(rate <= previous + 1e-9 && rate >= Math.PI / 26 - 1e-9);
+        previous = rate;
+      }
+      assert.ok(s.spinning);
+      const initial = s.yaw, pitch = s.pitch;
+      s.advance(1);
+      assert.ok(Math.abs(s.yaw - initial - direction * Math.PI / 26) < 1e-9);
+      assert.equal(s.pitch, pitch);
+      s.advance(51);
+      assert.ok(Math.abs(s.yaw - initial) < 1e-9);
+      s.flick(direction * 4, .45, 900);
+      s.advance(7);
+      assert.ok(!s.spinning);
+    }
+  }
+});
+
+test('threshold is strict and a vertical release settles into a horizontal orbit', () => {
+  const s = new SphereOrbit();
+  s.toggle('sphere');
+  for (const speed of [699, 700, 701]) {
+    s.flick(0, 3, speed);
+    s.advance(7);
+    assert.equal(s.spinning, speed > 700);
+    const yaw = s.yaw;
+    s.advance(1);
+    assert.ok(Math.abs(s.yaw - yaw - (speed > 700 ? Math.PI / 26 : 0)) < 1e-9);
+  }
+  s.turn(.03, 0);
+  assert.equal(s.spinning, false);
+});
+
 test('poles limit tilt, a manual drag takes over, and torus keeps its separate spin', () => {
   const s = new SphereOrbit();
   s.toggle('sphere');
-  s.flick(5, 100);
+  s.flick(5, 100, 1800);
   s.advance(1);
   assert.equal(s.pitch, Math.PI / 2);
   assert.ok(s.yaw > 0 && s.yaw < 1);
   s.turn(0, -.1);
   assert.equal(s.spinning, false);
-  s.flick(1, 0);
+  s.flick(1, 0, 400);
   s.toggle('sphere');
   s.toggle('sphere');
   assert.equal(s.spinning, false);

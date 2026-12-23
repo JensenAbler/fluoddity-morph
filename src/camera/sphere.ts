@@ -3,6 +3,8 @@ import { SphereDepth } from './depth.ts';
 export type Surface = 'sphere' | 'torus';
 
 const FRICTION = 1.6; // Per second. A flick loses half its speed in about 430 ms.
+const STEADY_SPEED = Math.PI / 26; // One revolution in 52 seconds.
+export const ORBIT_THRESHOLD = { min: 250, max: 2500, step: 50, initial: 700 } as const;
 const MAX_SPEED = 5; // radians per second, including diagonal flicks
 
 /** Session-only surface mode. The flat camera and saved settings stay intact. */
@@ -30,21 +32,32 @@ export class SphereOrbit {
   zoom = 1;
   spinning = false;
   held = false;
+  // CSS pixels per second, measured before zoom and angular speed limits.
+  orbitThreshold: number = ORBIT_THRESHOLD.initial;
+  lastFlick: number | null = null;
+  private steadyYaw = 0;
   private yawSpeed = 0;
   private pitchSpeed = 0;
 
   stop(): void {
     this.spinning = false;
-    this.yawSpeed = this.pitchSpeed = 0;
+    this.steadyYaw = this.yawSpeed = this.pitchSpeed = 0;
   }
 
-  flick(yaw: number, pitch: number): void {
+  flick(yaw: number, pitch: number, pixelsPerSecond: number): void {
     if (!this.spherical) return;
     this.stop();
     const speed = Math.hypot(yaw, pitch);
-    if (!Number.isFinite(speed) || speed < .01) return;
+    if (!Number.isFinite(speed) || speed < .01 ||
+        !Number.isFinite(pixelsPerSecond) || pixelsPerSecond <= 0) return;
+    this.lastFlick = pixelsPerSecond;
+    // Choose the target once, at lift. A vertical flick uses the original
+    // positive orbit direction after the tilt has settled.
+    if (pixelsPerSecond > this.orbitThreshold)
+      this.steadyYaw = yaw < 0 ? -STEADY_SPEED : STEADY_SPEED;
     const scale = Math.min(1, MAX_SPEED / speed);
-    this.yawSpeed = yaw * scale;
+    // Only the excess over the target decays. Start at the release speed.
+    this.yawSpeed = yaw * scale - this.steadyYaw;
     this.pitchSpeed = pitch * scale;
     this.spinning = true;
   }
@@ -60,17 +73,20 @@ export class SphereOrbit {
   advance(dt: number): void {
     if (!this.enabled || !this.spinning || this.held || !(dt > 0)) return;
     if (this.toroidal) {
-      this.yaw = (this.yaw + dt * Math.PI / 26) % (2 * Math.PI);
+      this.yaw = (this.yaw + dt * STEADY_SPEED) % (2 * Math.PI);
       return;
     }
     // Integrate an exponentially decaying angular velocity exactly, so
     // a flick travels the same arc at 30, 60 or 120 frames per second.
     const decay = Math.exp(-FRICTION * dt);
     const travel = (1 - decay) / FRICTION;
-    this.rotate(this.yawSpeed * travel, this.pitchSpeed * travel);
+    this.rotate(this.steadyYaw * dt + this.yawSpeed * travel, this.pitchSpeed * travel);
     this.yawSpeed *= decay;
     this.pitchSpeed *= Math.abs(this.pitch) === Math.PI / 2 ? 0 : decay;
-    if (Math.hypot(this.yawSpeed, this.pitchSpeed) < .01) this.stop();
+    if (Math.hypot(this.yawSpeed, this.pitchSpeed) < .01) {
+      this.yawSpeed = this.pitchSpeed = 0;
+      this.spinning = this.steadyYaw !== 0;
+    }
   }
 
   turn(dx: number, dy: number): void {

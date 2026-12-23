@@ -90,9 +90,10 @@ export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit, hold: 
           const dx = e.clientX - start.clientX, dy = start.clientY - e.clientY;
           const seconds = Math.max(.016, (e.timeStamp - start.timeStamp) / 1000);
           const distancePx = Math.hypot(dx, dy);
-          if (distancePx > DRAG_SLOP && distancePx / seconds >= FLICK_SPEED) {
+          const speed = distancePx / seconds;
+          if (distancePx > DRAG_SLOP && speed >= FLICK_SPEED) {
             const scale = 1 / (seconds * radius());
-            orbit.flick(dx * scale, dy * scale);
+            orbit.flick(dx * scale, dy * scale, speed);
           }
         }
       }

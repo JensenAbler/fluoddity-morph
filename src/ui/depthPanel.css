@@ -97,6 +97,8 @@
 #sphere-depth [data-more]::after { content: ' ＋'; }
 #sphere-depth [data-more][aria-expanded=true]::after { content: ' −'; }
 #sphere-depth .depth-status { color: #fcc6bf; font-size: 13px; }
+#sphere-depth [data-orbit-value] { width: 76px; white-space: nowrap; }
+#sphere-depth #orbit-hint { margin-top: 0; padding-bottom: 8px; border-bottom: var(--edge); }
 #sphere-depth #depth-details { border-top: var(--edge); margin-top: 4px; }
 #sphere-depth label { margin-block: 5px; }
 #sphere-depth label select { flex: 0 0 61%; margin-left: auto; }
