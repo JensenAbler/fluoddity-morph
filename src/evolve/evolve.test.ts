@@ -888,3 +888,21 @@ test('breathe map: clearMap wipes it; still breathing, the current favorite is t
   assert.equal(ev.map.centers.length, 0, 'stopped: simply empty');
   assert.equal(ev.map.trail.length, 0);
 });
+
+test('the crossing clock ignores residence time, holds at the destination and joins consecutive legs', () => {
+  const ev = new Evolver(seeded(77));
+  ev.settings.motion = 'classic';
+  ev.settings.strideSeconds = 10;
+  ev.setPool([{ name: 'a', project: project(0), likes: 1 }, { name: 'b', project: project(1), likes: 1 }]);
+  ev.start(project(.5));
+  ev.step(2);
+  assert.equal(ev.crossing, 0);
+  ev.step(3.2);
+  assert.ok(Math.abs(ev.crossing - .5) < 1e-6);
+  ev.step(2.6);
+  assert.equal(ev.crossing, 1);
+  ev.step(2.4);
+  assert.equal(ev.crossing, 1);
+  ev.step(.4, 10);
+  assert.ok(ev.crossing > 1 && ev.crossing < 2);
+});

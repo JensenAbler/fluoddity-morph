@@ -52,6 +52,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
  *                                             z: local drive remaining   w: birth pull scale
  *   birth      : vec4f      (16)  offset 96   xyz: world point or normal   w: reach
+ *                                             z: stride > 1 only with no birth
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
  * `textureSize(canvas_texture, 0)` at five sites per invocation
@@ -140,6 +141,14 @@ function withWorld(
 /** Float-lane index of the first member after `world`. 32 bytes / 4 = 8. */
 const AFTER_WORLD = WORLD_DATA_SIZE / 4;
 
+/** Even at the fastest setting every live particle advances once a frame.
+ * Keep births and the sand lifetime pool at their normal sampling density. */
+export function holdStepStride(request: number, slot: number, perCohort: boolean,
+  birth: import('./birthField.ts').BirthField | null): number {
+  if (slot === 0 || !perCohort || birth !== null) return 1;
+  return request === 2 || request === 4 || request === 8 ? request : 1;
+}
+
 /**
  * Pack the entity-update pass's uniforms.
  *
@@ -160,6 +169,7 @@ export function packEntityUpdateUniforms(
   strengths: FieldStrengths,
   camera: CameraStrengths = NO_CAMERA,
   birth: import('./birthField.ts').BirthField | null = null,
+  stride = 1,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -196,6 +206,10 @@ export function packEntityUpdateUniforms(
     f32[AFTER_WORLD + 15] = birth.pullScale ?? 1;
     f32.set(birth.center, AFTER_WORLD + 16);
     f32[AFTER_WORLD + 19] = birth.radius;
+  } else if (stride > 1) {
+    // A flat point has z=0 and a sphere normal has |z| <= 1. Values above
+    // one belong exclusively to reduced, zero-radius hold ticks.
+    f32[AFTER_WORLD + 18] = stride;
   }
 
   return buffer;

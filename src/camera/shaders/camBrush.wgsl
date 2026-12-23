@@ -16,6 +16,7 @@
 // flip between the two and compare. Here, both toggles are immediate.
 #include "common.wgsl"
 #include "sphere.wgsl"
+#include "tapMutation.wgsl"
 
 // HOW MANY SLOTS RIDE THE APPEARANCE TABLE. Must equal `SLOT_COUNT` in
 // `sand/palette.ts`, which is the length of the ConfigData array and therefore
@@ -36,14 +37,14 @@ const MODE_SWATCH: i32   = 2;
 struct CamBrushUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
     camera     : vec4f,   // xy: pan   z: zoom   w: globe radius (sphere.wgsl)
-    // x: sprite_size   y: particle_alpha   zw: unused
+    // x: sprite_size   y: particle_alpha   z: unused   w: tap clock
     //
     // `z` HELD ONE COLOUR SENSITIVITY FOR THE WHOLE FRAME, taken from the
     // master slot. It is unwritten now that every slot carries its own -- see
     // the table below. Left empty rather than reused so a stale read is a
     // visible zero rather than a plausible wrong number.
     sprite     : vec4f,
-    // x: color_mode(i)   y: highlighted cohort (< 0 = none)   zw: reserved
+    // x: color_mode(i)   y: highlighted cohort (< 0 = none)   z: fade   w: hold level
     flags      : vec4f,
     // ONE SLOT'S WHOLE APPEARANCE PER ENTRY, indexed by config_index:
     //
@@ -155,10 +156,27 @@ fn to_velocity_frame(offset: vec2f, vel: vec2f) -> vec2f {
     return forward * offset.x + left * offset.y;
 }
 
+// A level keeps every other member of the previous level, across the
+// whole population. Always look up position, identity and depth by real ID.
+fn draw_entity_id(instance: u32) -> u32 {
+    return instance << u32(u.flags.w);
+}
+
+// x: relative coverage, y: Light represented by each surviving sprite.
+// Fade the outgoing odd instances to zero before reducing the draw count.
+// The even instances at one endpoint are the next level's full set.
+fn draw_weight(instance: u32) -> vec2f {
+    let level = u.flags.w;
+    let fade = smoothstep(0.0, 1.0, fract(level));
+    let keep = select(1.0, 1.0 - fade, (instance & 1u) != 0u);
+    let gain = f32(1u << u32(level)) / (1.0 - 0.5 * fade);
+    return vec2f(keep, gain);
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_id : u32,
            @builtin(instance_index) instance_id : u32) -> VsOut {
-    let e = entities[instance_id];
+    let e = entities[draw_entity_id(instance_id)];
 
     // DEAD PARTICLES ARE NOT DRAWN, culled in the vertex stage so that at a
     // mostly-empty sand world, where dead particles are nearly the whole draw,
@@ -246,6 +264,10 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
                                 u.camera.xy, u.camera.z),
             0.0, 1.0);
     }
+    if (u.flags.w > 0.0) {
+        let weight = draw_weight(instance_id);
+        out.light *= weight.x * weight.y;
+    }
     out.uv = corner;
     out.pos_vel = vec4f(entity_pos, entity_vel);
     out.col_params = e_col_params(e);
@@ -330,7 +352,7 @@ fn particle_rgb(in: VsOut) -> vec3f {
         // the same expression over two different signals.
         let ab = hue_coefficients(in.config_index);
         let signal = select(in.col_params.x,
-                            in.col_params.y * COHORT_COLOR_CONSTANT,
+                            select(in.col_params.y * COHORT_COLOR_CONSTANT, f32(in.config_index) * COHORT_COLOR_CONSTANT, in.col_params.y >= TAP_MARK),
                             mode == MODE_COHORT);
         hue = ab.x * signal + ab.y;
         behavior_hue = ab.x * in.col_params.x + ab.y;
@@ -357,7 +379,7 @@ fn particle_rgb(in: VsOut) -> vec3f {
     // off.
     var dim = 1.0;
     var wash = 1.0;
-    if (highlighted_cohort() >= 0.0 && in.col_params.y != highlighted_cohort()) {
+    if (highlighted_cohort() >= 0.0 && tap_identity(in.col_params.y) != highlighted_cohort()) {
         dim = COHORT_DIM;
         wash = COHORT_WASH;
     }
@@ -374,9 +396,11 @@ fn particle_rgb(in: VsOut) -> vec3f {
     }
     // A common tint lets the daughter group remain legible in behavior
     // coloring and in the middle of a cohort-color crossfade.
-    if (in.col_params.y >= 65536.0 && mode != MODE_SWATCH) {
-        let accent = fract(in.col_params.y * 0.618034);
-        rgb = 1.28 * mix(rgb, hsv2rgb(vec3f(accent, 0.86 * wash, 1.0)), 0.68);
+    if (in.col_params.y >= TAP_MARK && mode != MODE_SWATCH) {
+        let accent = fract(f32(tap_direction(in.col_params.y)) * 0.618034);
+        let dose = tap_strength(in.col_params.y, u.sprite.w);
+        let tint = smoothstep(0.0, 0.42, dose);
+        rgb = (1.0 + 0.38 * tint) * mix(rgb, hsv2rgb(vec3f(accent, 0.86 * wash, 1.0)), 0.76 * tint);
     }
     return rgb * dim;
 }

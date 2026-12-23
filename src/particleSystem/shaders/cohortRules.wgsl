@@ -34,13 +34,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (slot >= arrayLength(&configs)) { return; }
     let cohort = select(0.0, f32(slot), CONFIG_PER_COHORT);
     let config = configs[slot];
-    let tag = config.misc4.z;
-    if (CONFIG_PER_COHORT && tag > 0.0) {
-        // Start from the evolving creature's first cohort. Give this tap a
-        // stable direction even for generated rules or zero mutation sliders.
-        let parent = derive_entity_rule(config.rule, 0.0, config);
-        let seed = tag * (1.0 / 65536.0);
-        configs[slot].rule = mutate_rule(parent, 0.32 * config.misc4.w, seed, true);
+    if (CONFIG_PER_COHORT && config.misc4.w > 0.0) {
+        // The same amplitude and frequency deltas used by mutate_rule,
+        // calculated once per direction instead of once per particle.
+        let seed = config.misc4.w * 0.618034;
+        for (var i = 0; i < 10; i++) {
+            configs[slot].rule.centers[i].amplitude = -1.0 + 2.0 * hash4(-0.5 + vec2f(-f32(i) + seed, f32(i)));
+            configs[slot].rule.centers[i].frequency = hash4(vec2f(seed, f32(i))) - 0.5;
+        }
     } else {
         configs[slot].rule = derive_entity_rule(config.rule, cohort, config);
     }

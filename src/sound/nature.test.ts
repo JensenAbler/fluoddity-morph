@@ -33,7 +33,7 @@ async function render(rate: number, loaded = true) {
 
   // Silent neural and lead voices isolate each material at the final output.
   // A null control simulates lost readings. Undefined is an older sender.
-  return (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110) => {
+  const play = (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110) => {
     lead.hz = hz;
     if (tone) {
       lead.level = 1;
@@ -62,6 +62,7 @@ async function render(rate: number, loaded = true) {
       ascent: shepard.amount, partials: Array.from(shepard.step, x => x * rate), weights: Array.from(shepard.weight),
     };
   };
+  return Object.assign(play, { send: (data: unknown) => machine.port.onmessage({ data }) });
 }
 
 test('each material reaches the stereo output and the cascade subsides without readings', async () => {
@@ -71,14 +72,14 @@ test('each material reaches the stereo output and the cascade subsides without r
     const controls = new Float32Array([0, 0, 0, 0, .9, .8, 1]);
     controls[voice] = 1;
     const result = play(2.6, controls);
-    assert.ok(result.rms > .008, `material ${voice} has RMS ${result.rms}`);
+    assert.ok(result.rms > .0004 && result.rms < .004, `material ${voice} has RMS ${result.rms}`);
     assert.ok(result.rightShare > .56, `material ${voice} pans right with the field`);
     results.push(result);
   }
   assert.ok(results[0]!.brightness > 2 * results[2]!.brightness, 'seeds are brighter than bubbles');
   const play = await render(44100);
   const cascade = play(2, new Float32Array([1, 1, 1, 1, -.9, 1, 1]));
-  assert.ok(cascade.rms > .02 && cascade.rightShare < .44);
+  assert.ok(cascade.rms > .001 && cascade.rms < .008 && cascade.rightShare < .44);
   assert.ok(play(4, null).rms < cascade.rms * .03, 'stale readings must not keep triggering sounds');
 });
 
@@ -88,10 +89,11 @@ test('visible motion controls the whole mix even after the leveller settles', as
   const moving = play(3, controls, true).rms;
   controls[6] = 0;
   const still = play(4, controls).rms;
-  assert.ok(moving > .03 && still > 0 && still < moving * .14);
+  assert.ok(moving > .008 && moving < .03 && still > 0 && still < moving * .14);
   controls[6] = .5;
-  const medium = play(2, controls).rms;
-  assert.ok(medium > 3 * still && medium < moving * .8);
+  // Match the phase of the sample and the leveller across motion levels.
+  const medium = (await render(48000))(3, controls, true).rms;
+  assert.ok(medium > 3 * still && medium < moving * .8, [moving, medium, still].join());
   assert.ok(play(4).rms < medium * .08, 'the lead recedes after the accompaniment stops');
 });
 
@@ -146,4 +148,46 @@ test('Shepard octaves keep rising through a wrap and fade on stale input', async
   assert.equal(wraps, 1);
   const tail = play(3, null);
   assert.ok(tail.ascent === 0 && tail.rms < .002);
+});
+
+test('first touch waits for a clip, pans without sensor messages and never replays a backlog', async () => {
+  const play = await render(48000, false);
+  play.send({ tap: 0 });
+  play.send({ tap: 1 });
+  assert.ok(play(.15, null).rms < .0001);
+  const pcm = Float32Array.from({ length: 48000 * 3 }, (_, i) => .15 * Math.sin(i * .038));
+  play.send({ slot: 4, left: pcm, right: pcm });
+  const first = play(.35, null);
+  assert.ok(first.rms > .025 && first.rightShare > .95);
+  assert.ok(play(2.4, null).rms < .0001);
+  play.send({ tap: 0 });
+  const next = play(.3, null);
+  assert.ok(next.rms > .025 && next.rightShare < .05);
+  play.send({ on: false });
+  play.send({ tap: 1 });
+  assert.ok(play(.18, null).rms < .0001);
+  play.send({ on: true });
+  assert.ok(play(.25, null).rms < .0001);
+});
+
+test('muting clears a pending gesture and rapid taps stay within the shared limiter', async () => {
+  const play = await render(44100, false);
+  play.send({ tap: .5 });
+  play.send({ on: false });
+  play.send({ on: true });
+  const pcm = Float32Array.from({ length: 44100 * 3 }, (_, i) => 2 * Math.sin(i * .043));
+  play.send({ slot: 6, left: pcm, right: pcm });
+  assert.ok(play(.25, null).rms < .0001);
+  for (let i = 0; i < 12; i++) {
+    play.send({ tap: (i % 2) });
+    assert.ok(play(.03, null).rms > .05);
+  }
+  assert.ok(play(3, null).rms < .0001);
+});
+
+test('the same field gives SynthEvolve much more room on a hold than at rest', async () => {
+  const active = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+  const idle = (await render(48000))(2.6, active, true).rms;
+  const held = (await render(48000))(2.6, active, true, 1).rms;
+  assert.ok(idle > .005 && held > 3 * idle, [idle, held].join());
 });

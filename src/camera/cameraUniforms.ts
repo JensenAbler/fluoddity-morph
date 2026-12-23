@@ -83,6 +83,7 @@ export const CAM_BRUSH_SWATCH_COUNT = 40;
  *   sprite     : vec4f  (16)  offset 32   x size  y alpha  z unused
  *   flags      : vec4f  (16)  offset 48   x color_mode(i)
  *                                         y highlighted cohort (f32, <0 = none)
+ *                                         z cohort fade  w hold density level
  *   swatches   : array<vec4f, 40>  (640)  offset 64
  *                                         xy hue, saturation
  *                                         z  color_sensitivity
@@ -138,6 +139,16 @@ export const SPRITE_SIZE = 1.5;
  * camera, not of the shader, and it stays visible to the debug readout.
  */
 export const PARTICLE_ALPHA = 0.045;
+
+// Use exactly the f32 value the vertex shader sees. Rounding up across a
+// power-of-two boundary on the GPU alone would double the last instance ID.
+function densityLevel(value: number): number {
+  return Number.isFinite(value) ? Math.fround(Math.max(0, Math.min(3, value))) : 0;
+}
+
+export function particleDrawCount(count: number, level = 0): number {
+  return Math.ceil(count / (1 << Math.floor(densityLevel(level))));
+}
 
 /** Write the 32-byte View block at offset 0. The one place that knows it. */
 export function writeView(f32: Float32Array, view: CameraView): void {
@@ -221,6 +232,8 @@ export function packCamBrushUniforms(
   highlightedCohort = -1,
   swatches: readonly SwatchAppearance[] = [],
   cohortColorFade = 0,
+  holdDensity = 0,
+  tapClock = 0,
 ): ArrayBuffer {
   const buffer = new ArrayBuffer(CAM_BRUSH_UNIFORM_SIZE);
   const f32 = new Float32Array(buffer);
@@ -236,8 +249,9 @@ export function packCamBrushUniforms(
   // rather than a plausible number from an unrelated setting.
   f32[8] = SPRITE_SIZE;
   f32[9] = PARTICLE_ALPHA;
+  f32[11] = tapClock;
 
-  // flags: x color_mode(i), y highlighted_cohort(f32), zw reserved
+  // flags: x color_mode(i), y highlighted_cohort(f32), z cohort fade, w hold level
   //
   // AN INT LANE, as `color_by_cohort` was before it. The shader bitcasts it
   // back, so writing the mode as a float would be read as a huge integer and
@@ -248,6 +262,7 @@ export function packCamBrushUniforms(
   // z: cohort colour FADE, 0 = pure cohort colours. Stored as a fade rather
   // than a mix so the zero a reserved lane already holds means "unchanged".
   f32[14] = cohortColorFade;
+  f32[15] = densityLevel(holdDensity);
 
   // The appearance table. A caller with fewer entries than slots leaves the
   // rest at zero -- black with no signal response, which is what an unpainted

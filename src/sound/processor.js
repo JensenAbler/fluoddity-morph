@@ -11,7 +11,8 @@
  * neural voices, colour textures and stripes share its room and play behind
  * it. A second gated pair plays octave runs. Individual particle firings
  * punctuate them. The same field sets the pace of rainstick seeds, bamboo,
- * bubbles and rolling marbles, and its motion sets the overall level.
+ * bubbles and rolling marbles at a whisper. A tap plays one recording up
+ * front, even when there's no movement in the field.
  *
  * WHAT KEEPS IT KIND TO EARS. The first soundtrack for this piece had steady
  * tones between 3 and 5 kHz, and Jensen heard fingernails on a chalkboard. So
@@ -25,7 +26,10 @@ const VOICES = 8;
 const WAVE = 256;
 const LINE = 192;
 const BANDS = 9;
-const BACKGROUND = 0.15;
+// Meter before the faders, so quieting the field doesn't silence a held note.
+const METER = 0.15;
+const BACKGROUND = METER * .18;
+const DETAILS = .045;
 const BODY_MODES = [1, 1.605, 2.158, 2.712, 3.502];
 const TAU = 2 * Math.PI;
 
@@ -450,6 +454,89 @@ class Materials {
   }
 }
 
+// A touch has its own short, dry response. Use only decoded field recordings.
+// Keep just the latest position while loading, never a backlog of notes.
+class TapSounds {
+  constructor(bank) {
+    this.bank = bank;
+    this.pending = null;
+    this.wait = 0;
+    this.last = -1;
+    this.shots = Array.from({ length: 4 }, () => ({
+      clip: null, release: Infinity, start: 0, pos: 0, end: 0, left: 0, right: 0,
+    }));
+    this.l = 0; this.r = 0;
+  }
+
+  tap(x) {
+    this.pending = x;
+    this.wait = 0;
+  }
+
+  mute() {
+    this.pending = null;
+    for (const v of this.shots) v.release = Math.min(v.release, v.pos + .018 * sampleRate);
+  }
+
+  advance(dt) {
+    let active = 0, free = null, oldest = null;
+    for (const v of this.shots) {
+      if (v.pos >= v.end || v.pos >= v.release) { free = v; continue; }
+      active++;
+      if (!oldest || v.pos - v.start > oldest.pos - oldest.start) oldest = v;
+    }
+    if (this.pending === null) return active > 0;
+    this.wait += dt;
+    if (this.wait > 2) { this.pending = null; return active > 0; }
+    if (!free) return true;
+    // Water and marbles take priority. Give them a brief head start on
+    // the first gesture if the smaller bamboo or seed clips arrive first.
+    const bank = this.bank;
+    if (!bank[4] && !bank[5] && !bank[6] && !bank[7] && this.wait < .09) return active > 0;
+    const p = chance();
+    const pair = p < .57 ? 4 : p < .90 ? 6 : p < .96 ? 0 : 2;
+    let slot = pair + Number(chance() > .72);
+    if (slot === this.last || !bank[slot]) slot ^= 1;
+    if (!bank[slot]) slot ^= 1;
+    if (!bank[slot]) {
+      for (let i = 0; i < 8; ++i) {
+        const option = (4 + i) % 8;
+        if (bank[option]) { slot = option; break; }
+      }
+    }
+    const clip = bank[slot];
+    if (!clip) return active > 0;
+    // Leave a spare voice by shortening the oldest tail, without cutting it.
+    if (active === 3) oldest.release = Math.min(oldest.release, oldest.pos + .018 * sampleRate);
+    const length = Math.min(clip.left.length, clip.right.length);
+    const span = Math.min(length, Math.floor(sampleRate * (.72 + .65 * chance())));
+    const pan = (.09 + .82 * this.pending) * Math.PI / 2;
+    const level = slot >= 6 ? .64 : .53;
+    free.start = free.pos = Math.floor((length - span) * chance());
+    free.end = free.start + span;
+    free.release = Infinity;
+    free.clip = clip;
+    free.left = level * Math.cos(pan); free.right = level * Math.sin(pan);
+    this.last = slot;
+    this.pending = null;
+    return true;
+  }
+
+  run() {
+    let l = 0, r = 0;
+    for (let k = 0; k < this.shots.length; k++) {
+      const v = this.shots[k];
+      if (v.pos >= v.end || v.pos >= v.release) continue;
+      const i = v.pos++;
+      const x = Math.min(1, (i - v.start) / (.009 * sampleRate), (v.end - i) / (.19 * sampleRate),
+        (v.release - i) / (.018 * sampleRate));
+      const gain = x * x * (3 - 2 * x);
+      l += v.clip.left[i] * v.left * gain; r += v.clip.right[i] * v.right * gain;
+    }
+    this.l = l; this.r = r;
+  }
+}
+
 class Soundscape extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -495,6 +582,7 @@ class Soundscape extends AudioWorkletProcessor {
     this.stir = new Drift(0.3, 1.2, 0.5, 2.4); this.stirNow = 0;
     this.room = new Room();
     this.materials = new Materials(); this.motionGain = 1;
+    this.taps = new TapSounds(this.materials.bank);
     this.accompaniment = 0;
     // master
     this.top = [new Filter(), new Filter()]; for (const f of this.top) f.set(3400, 0.6);
@@ -507,7 +595,15 @@ class Soundscape extends AudioWorkletProcessor {
       this.materials.bank[m.slot] = m;
       return;
     }
-    if (m.on !== undefined) { this.on = m.on ? 1 : 0; return; }
+    if (m.on !== undefined) {
+      this.on = m.on ? 1 : 0;
+      if (!this.on) this.taps.mute();
+      return;
+    }
+    if (m.tap !== undefined) {
+      if (this.on && m.tap >= 0 && m.tap <= 1) this.taps.tap(m.tap);
+      return;
+    }
     if (m.hits !== undefined) { this.articulate(m.hits); return; }
     this.age = 0;
     this.materials.target = m.nature ?? null;
@@ -617,13 +713,14 @@ class Soundscape extends AudioWorkletProcessor {
     // lead and its reverb. A strong neural response alone cannot sustain a
     // loud solo over a near-silent scene.
     const support = Math.max(0, Math.min(1, (Math.sqrt(this.accompaniment) - .00065) / .00835));
-    const gain = heard * this.leadLevel * .106 * support * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
+    const gain = heard * this.leadLevel * .106 * (.22 + .78 * this.hold) * support * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
     const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
     const climbing = this.shepard.tune(dt, this.leadHz, heard);
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
     const materials = this.materials;
     const playing = materials.advance(dt, heard);
+    const taps = this.taps, tapped = taps.advance(dt);
     let power = 0;
     // The leveller must not turn quiet scenes back up. Messages from older
     // probes omit this control entirely and retain unity gain.
@@ -693,7 +790,7 @@ class Soundscape extends AudioWorkletProcessor {
       }
       l += ml * 4; r += mr * 4;
 
-      const otherL = (l + kl) * BACKGROUND, otherR = (r + kr) * BACKGROUND;
+      const otherL = (l + kl) * METER, otherR = (r + kr) * METER;
       power += otherL * otherL + otherR * otherR;
 
       // The same evolving shape heard directly, X left and Y right. Glide
@@ -734,15 +831,15 @@ class Soundscape extends AudioWorkletProcessor {
         const tone = sine(p) + (this.rising ? .14 * sine(2.32 * p) : .18 * sine(2 * p));
         const drop = tone * Math.min(1, t * 500) * Math.exp(-t * (this.rising ? 15 : 24)) * (1 - t / .22);
         const gl = drop * this.grainL, gr = drop * this.grainR;
-        l += gl; r += gr; sl += gl * .4; sr += gr * .4;
+        l += gl * DETAILS; r += gr * DETAILS; sl += gl * DETAILS * .4; sr += gr * DETAILS * .4;
         power += gl * gl + gr * gr;
       }
 
       if (playing) {
         materials.run();
         power += materials.l * materials.l + materials.r * materials.r;
-        l += materials.l; r += materials.r;
-        sl += materials.l * .28; sr += materials.r * .28;
+        l += materials.l * DETAILS; r += materials.r * DETAILS;
+        sl += materials.l * DETAILS * .28; sr += materials.r * DETAILS * .28;
       }
 
       // --- master
@@ -761,6 +858,9 @@ class Soundscape extends AudioWorkletProcessor {
       this.open += (this.on - this.open) * (this.on ? 1 / (0.9 * sampleRate) : 1 / (0.18 * sampleRate));
       this.motionGain += motionStep;
       const g = this.lift * this.open * this.motionGain; l *= g; r *= g;
+      // Touch feedback doesn't need a fresh reading, an active creature, or
+      // the long opening fade. It still shares the stereo peak limiter.
+      if (tapped) { taps.run(); l += taps.l; r += taps.r; }
       const peak = Math.max(Math.abs(l), Math.abs(r)) * this.squeeze;
       if (peak > 0.8) this.squeeze *= 0.8 / peak; else this.squeeze += (1 - this.squeeze) * (1 / (0.25 * sampleRate));
       l *= this.squeeze; r *= this.squeeze;

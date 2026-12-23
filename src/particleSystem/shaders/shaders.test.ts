@@ -331,13 +331,16 @@ test('the black box reads its rule from the slot, never from a by-value copy', (
     'entityUpdate.wgsl takes a Rule by value');
   assert.ok(!/fn\s+\w+\s*\([^)]*array<FourierCenter/.test(src),
     'entityUpdate.wgsl takes a FourierCenter array by value');
-  // Each center read ONCE per loop iteration, for both black box terms --
-  // reading them twice doubled the loads -- and straight from the buffer by the
-  // loop counter, so only one center is live at a time (see fourier_noise_pair).
+  // The base coefficient is shared by both terms. An active tap alone
+  // adds a second lookup through the same accessor, for its unit delta.
   assert.equal(count(src, /\.rule\.centers\[/g), 1,
     'the black box must read its centers in exactly one place');
   assert.equal(count(src, /configs\[slot\]\.rule\.centers\[i\]/g), 1,
     'the centers must be read from the config buffer by the loop counter');
+  assert.match(src, /if \(tap\.y <= 0\.0\) \{ return c; \}/);
+  assert.match(src, /let c = tap_center\(slot, i, tap\)/);
+  const pick = stripComments(expand('entityPick.wgsl'));
+  assert.match(pick, /result\.rule\.centers\[i\] = tap_center\(entity_slot\(e, index\), i, tap\)/);
 });
 
 test('the black box loop keeps an opaque bound', () => {

@@ -1057,6 +1057,7 @@ export class Orchestrator implements CommandBus {
     // Stopped while everything was falling together: take the pull away again.
     const released = this.evolver.release();
     if (released !== null) this.setProject(released);
+    let crossing = 0;
     if (this.evolver.running && !this.paused && motionRate !== 0) {
       const dt = frameDt * (motionRate ?? 1);
       Object.assign(this.evolver.coreView, {
@@ -1078,7 +1079,9 @@ export class Orchestrator implements CommandBus {
       }
       this.evolver.setIncomingSpeeds(this.probesEnabled
         ? this.temperatureProbe?.motionStarts(performance.now(), this.system.sqrtWorldSize) : undefined);
+      const before = this.evolver.crossing;
       const next = this.evolver.step(dt, this.playbackHold.pathRateFor(this.evolver.settings.strideSeconds));
+      crossing = Math.max(0, this.evolver.crossing - before);
       if (next !== null) this.setProject(next);
     }
     if (this.drift.running && !this.paused) {
@@ -1168,7 +1171,7 @@ export class Orchestrator implements CommandBus {
     // camera must see the simulation mid-advance rather than only at the end.
     const letterSystem = this.letters.system;
     const visible = letterSystem ?? this.system;
-    const taps = !letterSystem && !this.paused ? this.system.prepareTaps(frameDt) : null;
+    const taps = !letterSystem && !this.paused ? this.system.prepareTaps(crossing) : null;
     // Switch in place. The same buffers now hold chart positions and local
     // tangent components, so particle identities, trails and age survive.
     visible.spherical = this.camera.state.sphere.spherical;
@@ -1186,6 +1189,10 @@ export class Orchestrator implements CommandBus {
     const snapshot = this.birthTrail && core?.requestTrail();
     const birth = core?.field(this.camera.state, this.system.canvasSize, wrapBirth) ?? null;
     this.system.birth = birth ?? core?.recovery(visible.spherical) ?? null;
+    // Keep the full population available to the gravity concentration probe.
+    const holdDensity = this.system.birth || letterSystem || this.paused || this.recorder
+      ? 0 : Math.fround(this.playbackHold.density);
+    this.system.holdStride = 1 << Math.floor(holdDensity);
     const at = sampleAt(schedule);
 
     const config = selectedConfig(this.project);
@@ -1220,6 +1227,8 @@ export class Orchestrator implements CommandBus {
       // While evolving, colour-by-cohort FADES (see `Evolver.cohortColorMix`),
       // and a stop HOLDS the fade where it was (see `cohortFadeHold.ts`).
       cohortColorFade: this.cohortFade,
+      holdDensity,
+      tapClock: letterSystem ? 0 : this.system.tapClock,
       // PARTICLES mode only -- TRAIL renders the canvas texture, which holds
       // velocity rather than cohort and cannot express a per-cohort dim at all.
       // See `CameraFrame.highlightedCohort`.
@@ -1286,7 +1295,9 @@ export class Orchestrator implements CommandBus {
 
     beginTimedFrame();
     const encoder = this.device.createCommandEncoder({ label: 'frame' });
-    if (taps) this.camera.markTaps(encoder, frameState, taps);
+    if (!letterSystem && !this.paused && !this.recorder && (taps || this.assembler.ripples.hasGusts)) {
+      this.camera.markTaps(encoder, frameState, taps ?? [], this.assembler.ripples, frameDt, steps, visible.sqrtWorldSize);
+    }
     // Capture before physics can deposit a single trail from the new pull.
     if (snapshot && core) this.birthTrail!.capture(encoder, this.system.currentCanvasTextureObject(),
       this.camera.state, wrapBirth, trail => core.follow(trail));
@@ -1702,7 +1713,8 @@ export class Orchestrator implements CommandBus {
     // A birth's speed envelope extends into the next crossing.
     const steps = this.evolver.stepsFor(recording ? own : this.playbackHold.steps(own));
     const samples =
-      recording !== null ? recording.settings.motionBlurSamples : this.prefs.motionBlurSamples;
+      recording !== null ? recording.settings.motionBlurSamples :
+        this.playbackHold.density >= 1 ? 1 : this.prefs.motionBlurSamples;
 
     if (this.pauseSettlePending) {
       // Off the RESOLVED rate, so a settle during a recording spends the
@@ -4727,8 +4739,12 @@ export class Orchestrator implements CommandBus {
 
   /** Tap location in window fractions, measured from the upper left. */
   ripple(x: number, y: number, mutate = true): void {
-    this.assembler.ripples.tap(x, y);
-    if (mutate && !this.paused && !this.letters.system && !this.recorder) this.system.queueTap(x, y);
+    const live = mutate && !this.paused && !this.letters.system && !this.recorder;
+    this.assembler.ripples.tap(x, y, live);
+    if (live) {
+      this.system.queueTap(x, y);
+      this.sound?.tap(x);
+    }
   }
 
   get showingTrailMap(): boolean {

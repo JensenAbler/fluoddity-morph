@@ -330,6 +330,42 @@ test('repeated taps retain only the three newest waves', () => {
   assert.deepEqual([packed[36], packed[40], packed[44]], [1, .75, .5]);
 });
 
+test('physical fronts share visible coordinates, age and strength and exclude visual-only taps', () => {
+  const waves = new TapRipples();
+  const data = new Float32Array(52).fill(-1);
+  waves.tap(.25, .125);
+  assert.equal(waves.hasGusts, false);
+  assert.equal(waves.packGusts(data, 390, 720), false);
+  waves.tap(.125, .25, true);
+  waves.advance(.1);
+  waves.tap(.75, .875);
+  assert.equal(waves.hasGusts, true);
+  assert.equal(waves.packGusts(data, 390, 720), true);
+  const image = new Float32Array(packFrameAssemblyUniforms(VIEW, prefs(), true, NO_OVERLAYS, false, waves));
+  assert.deepEqual(data.slice(36, 40), image.slice(40, 44));
+  assert.deepEqual([...data.slice(36, 38)], [.125, .75]);
+  assert.deepEqual(data.slice(40, 48), new Float32Array(8));
+  assert.equal(data[35], -1);
+  assert.equal(data[48], -1);
+  waves.advance(2);
+  assert.equal(waves.hasGusts, false);
+  assert.equal(waves.packGusts(data, 390, 720), false);
+  assert.deepEqual(data.slice(36, 48), new Float32Array(12));
+});
+
+test('the gust stops at the last corner even while its glow is still fading', () => {
+  const waves = new TapRipples();
+  const data = new Float32Array(48);
+  waves.tap(.5, .5, true);
+  waves.advance(.7);
+  assert.equal(waves.packGusts(data, 100, 100), false);
+  assert.equal(waves.packGusts(data, 100, 400), true);
+  waves.tap(0, 0, true);
+  assert.equal(waves.packGusts(data, 100, 100), true);
+  assert.deepEqual([...data.slice(36, 40)], [0, 1, 0, 1]);
+  assert.deepEqual(data.slice(40), new Float32Array(8));
+});
+
 test('the reserved trailing lane is zero', () => {
   // Room for Step 9/10 state. Zero rather than uninitialised so a future reader
   // can tell "unused" from "written and happened to be zero".

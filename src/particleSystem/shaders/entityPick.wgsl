@@ -99,9 +99,7 @@ fn entity_slot(e: Entity, index: u32) -> i32 {
     if (CONFIG_PER_COHORT) {
         config_index = i32(floor(get_cohort(index, configs[0], arrayLength(&entities))));
     }
-    let ordinary = clamp(config_index, 0, world_config_count(u.world) - 1);
-    if (!CONFIG_PER_COHORT) { return ordinary; }
-    return tapped_slot(e, ordinary, world_config_count(u.world), i32(arrayLength(&configs)), index);
+    return clamp(config_index, 0, world_config_count(u.world) - 1);
 }
 
 // The result. 336 bytes; the layout is mirrored in pick.ts, which asserts it.
@@ -284,7 +282,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
         // that have no other keyboard route.
         if (highlighted_cohort() >= 0.0) {
             let config = configs[entity_slot(e, index)];
-            let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), config.misc4.z, config.misc4.z > 0.0);
+            let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), tap_identity(e_col_params(e).y), live_tap(e, world_config_count(u.world)) > 0.0);
             if (cohort != highlighted_cohort()) { return; }
         }
 
@@ -311,7 +309,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
     // nearer interloper can steal the confirmation. See CONFIRM_SNAP_FRACTION.
     if (highlighted_cohort() >= 0.0 && dist_norm <= CONFIRM_SNAP_FRACTION) {
         let config = configs[entity_slot(e, index)];
-        let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), config.misc4.z, config.misc4.z > 0.0);
+        let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))), tap_identity(e_col_params(e).y), live_tap(e, world_config_count(u.world)) > 0.0);
         if (cohort == highlighted_cohort()) { dist_norm = 0.0; }
     }
 
@@ -362,8 +360,17 @@ fn derive() {
     // twice.
     let config = configs[entity_slot(e, index)];
     let cohort = select(get_cohort(index, config, arrayLength(&entities)),
-                        config.misc4.z, config.misc4.z > 0.0);
+                        tap_identity(e_col_params(e).y), live_tap(e, world_config_count(u.world)) > 0.0);
     result.rule = config.rule;
+    // Match the exact continuously weighted rule used by this member.
+    let base = world_config_count(u.world);
+    let strength = live_tap(e, base);
+    if (strength > 0.0) {
+        let tap = tap_params(e, base, strength);
+        for (var i = 0; i < 10; i++) {
+            result.rule.centers[i] = tap_center(entity_slot(e, index), i, tap);
+        }
+    }
 
     // FLOORED, because that is what cohort IDENTITY is. get_cohort returns a
     // CONTINUOUS ramp (rule.wgsl:120-122) -- two entities in the same cohort

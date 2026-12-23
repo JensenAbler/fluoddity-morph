@@ -390,10 +390,12 @@ test('the audio output plays distinct gated octaves on both axes, without waitin
     for (const [step, multiple] of [1, 2, 4, 2].entries()) {
       const hz = root * multiple;
       const amplitude = tone(step, hz, 2400, 4800);
-      assert.ok(amplitude > .03, `ear ${ear}, step ${step}, ${hz} Hz = ${amplitude}`);
+      // At rest the synth uses 22% gain. Preserve the old gated
+      // octave threshold relative to that gain and test the quieter ceiling.
+      assert.ok(amplitude > .03 * .22 && amplitude < .03, `ear ${ear}, step ${step}, ${hz} Hz = ${amplitude}`);
       if (multiple > 1) {
         assert.ok(tone(step, hz, 10080, 1920) < .45 * amplitude);
-        assert.ok(tone(step, root, 2400, 4800) > .03);
+        assert.ok(tone(step, root, 2400, 4800) > .03 * .22);
       }
     }
   }
@@ -493,7 +495,7 @@ test('it ebbs to nothing when the readings stop, and when switched off', async (
     return peak;
   };
   const playing = run(3, true);
-  assert.ok(playing > 0.01);
+  assert.ok(playing > .001 && playing < .01, `quiet scene peak ${playing}`);
   assert.ok(run(6, false) < playing * 0.1);
   machine.port.onmessage({ data: { on: false } });
   assert.ok(run(3, true) < 1e-4);

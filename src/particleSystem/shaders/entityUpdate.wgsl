@@ -137,6 +137,7 @@ struct EntityUpdateUniforms {
     // A NEW vec4 rather than more spare lanes: `flags` had none left.
     camera     : vec4f,
     // xyz: world point or unit normal   w: local radius (0 outside a birth)
+    // z > 1 with radius 0: index stride for an extra substep during a hold
     birth      : vec4f,
 }
 @group(0) @binding(2) var<uniform> u : EntityUpdateUniforms;
@@ -158,6 +159,12 @@ struct EntityUpdateUniforms {
 @group(1) @binding(4) var camera_field_texture : texture_2d<f32>;
 
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
+fn hold_stride() -> u32 {
+    if (CONFIG_PER_COHORT && u.birth.w == 0.0 && u.birth.z > 1.0) {
+        return u32(u.birth.z);
+    }
+    return 1u;
+}
 fn strafe_field_active() -> bool { return bitcast<i32>(u.flags.y) != 0; }
 fn canvas_res() -> vec2f { return u.canvas_res.xy; }
 // Already multiplied by the old STRAFE_FIELD_GAIN host-side, so this is the whole
@@ -239,13 +246,13 @@ struct FourierPair {
 //
 // The rule in the slot is already this cohort's mutation -- cohortRules.wgsl
 // baked it in when the configs were uploaded.
-fn fourier_noise_pair(slot: i32, signals_base: vec4f, signals_mirror: vec4f) -> FourierPair {
+fn fourier_noise_pair(slot: i32, tap: vec2f, signals_base: vec4f, signals_mirror: vec4f) -> FourierPair {
     var base = vec4f(0.0);
     var mirror = vec4f(0.0);
 
     let centers = select(10, 0, frame_count() < 0);
     for (var i = 0; i < centers; i++) {
-        let c = configs[slot].rule.centers[i];
+        let c = tap_center(slot, i, tap);
         base += fourier_term(c, i, signals_base);
         mirror += fourier_term(c, i, signals_mirror);
     }
@@ -660,7 +667,10 @@ fn deposit(index: u32, pos: vec2f, vel: vec2f, size: f32, weight: f32) {
         let texel = sphere_decode((vec2f(pixel) + 0.5) / res);
         signal = sphere_transport(origin, texel, vel);
     }
-    let value = signal * weight * amount * premult * CANVAS_VALUE_SCALE * SPLAT_FIXED_SCALE;
+    // Keep expected trail energy constant, even for a final partial group.
+    // Only deposits are weighted. Each sensor still reads its usual signal.
+    let represented = min(hold_stride(), arrayLength(&entities) - index);
+    let value = signal * weight * amount * premult * CANVAS_VALUE_SCALE * SPLAT_FIXED_SCALE * f32(represented);
     // Clamped inside i32 before converting; a single deposit that large is
     // already far past what the canvas can hold (see SPLAT_FIXED_SCALE).
     let fixed = vec2i(round(clamp(value, vec2f(-2.0e9), vec2f(2.0e9))));
@@ -673,7 +683,7 @@ fn deposit(index: u32, pos: vec2f, vel: vec2f, size: f32, weight: f32) {
 //
 // NOTE: this writes the entity buffer ITSELF, so every caller must return
 // immediately after -- a later `entities[index]=...` would clobber it.
-fn reset(index: u32, config: ConfigData) {
+fn reset(index: u32, config: ConfigData, cohort: f32) {
     let size = select(0.0, 0.0015 / world_sqrt_world_size(u.world),
                       index < arrayLength(&entities));
     let cohort_val = get_cohort(index, config, arrayLength(&entities));
@@ -684,6 +694,8 @@ fn reset(index: u32, config: ConfigData) {
 
     // store to persistent entity buffer
     entities[index] = make_entity_reset(pos, vel, size, assign_config_index(index));
+    // A hazard or reset boundary respawns a member of the same family.
+    if (CONFIG_PER_COHORT && cohort >= TAP_MARK) { entities[index].misc.w = cohort; }
     // A respawned particle deposits where it landed. Not on frame 0: that is
     // the reset sentinel, the canvas pass is clearing, and it must not be
     // immediately re-dirtied (particle_system.py:259-275).
@@ -745,8 +757,8 @@ fn y_reflect(p: vec2f) -> vec2f {
 // Evaluated for the base signal (L, R) and the mirrored one together -- see
 // fourier_noise_pair for why they share one pass.
 fn black_box_pair(L: vec2f, R: vec2f, L_mirror: vec2f, R_mirror: vec2f,
-                  slot: i32) -> FourierPair {
-    return fourier_noise_pair(slot, vec4f(L, R), vec4f(L_mirror, R_mirror));
+                  slot: i32, tap: vec2f) -> FourierPair {
+    return fourier_noise_pair(slot, tap, vec4f(L, R), vec4f(L_mirror, R_mirror));
 }
 
 // What calculate_entity_behavior returns. GLSL used three `out` parameters;
@@ -767,7 +779,7 @@ struct Behavior {
 // --L and R: velocity field measurements from left sensor and right sensor.
 // --axis: forward vector that defines our orientation.
 // --slot: the config slot whose (already mutated) rule dictates entity behavior.
-fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32,
+fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32, tap: vec2f,
                              config: ConfigData) -> Behavior {
     // Build a local coordinate frame where "axis" is forward.
     let forward = safenorm(axis);
@@ -784,7 +796,7 @@ fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32,
 
     // Calculate black box noise values.
     // Note the L/R SWAP in the mirror term, not merely a reflection.
-    let terms = black_box_pair(L, R, y_reflect(R), y_reflect(L), slot);
+    let terms = black_box_pair(L, R, y_reflect(R), y_reflect(L), slot, tap);
     let baseterm = terms.base;
     let mirrorterm = terms.mirror;
 
@@ -813,7 +825,7 @@ fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32,
 // a tail of entities frozen; shaders.test.ts asserts they agree.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-    let index = gid.x;
+    let index = gid.x * hold_stride();
     if (index >= arrayLength(&entities)) { return; }
 
     let e = entities[index];
@@ -850,23 +862,23 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // assign_config_index for why its slot cannot be stored.
     let config_index = select(e_config_index(e), assign_config_index(index),
                               fc == 0 || CONFIG_PER_COHORT);
-    var slot = clamp(config_index, 0, world_config_count(u.world) - 1);
-    if (CONFIG_PER_COHORT && fc != 0) {
-        slot = tapped_slot(e, slot, world_config_count(u.world), i32(arrayLength(&configs)), index);
-    }
+    let slot = clamp(config_index, 0, world_config_count(u.world) - 1);
     let config = configs[slot];
+    let base = world_config_count(u.world);
+    let strength = select(0.0, live_tap(e, base), fc != 0);
+    let tap = tap_params(e, base, strength);
 
     let sqrt_world_size = world_sqrt_world_size(u.world);
     let canvas_resolution = canvas_res();
 
     let cohort = select(get_cohort(index, config, arrayLength(&entities)),
-                        config.misc4.z, config.misc4.z > 0.0);
+                        e_col_params(e).y, strength > 0.0);
     // Hazard Rate == probability each frame that this particle's life ends
     let hazard_hit = cfg_hazard_rate(config)
         > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
 
     // frame_count == 0 signals a simulation reset
-    if (fc == 0) { reset(index, config); return; }
+    if (fc == 0) { reset(index, config, cohort); return; }
 
     // WHAT BECOMES OF A HAZARD HIT DEPENDS ON THE APP. The studio respawns it,
     // as it always has. Sand KILLS it, exactly as BC_KILL does below: sand has
@@ -879,7 +891,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // is real. The studio binds a dummy, so it must never reach the push.
     if (hazard_hit) {
         if (CONFIG_PER_COHORT) {
-            reset(index, config);
+            reset(index, config, cohort);
         } else {
             free_list_give(index);
             entities[index] = make_entity_dead();
@@ -1025,7 +1037,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     rtap *= sensor_scaling;
 
     // Compute entity action.
-    let behavior = calculate_entity_behavior(ltap.xy, rtap.xy, orientation, slot, config);
+    let behavior = calculate_entity_behavior(ltap.xy, rtap.xy, orientation, slot, tap, config);
     var force = behavior.force;
     var strafe = behavior.strafe;
     var col_params = behavior.color;
@@ -1247,7 +1259,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     else if (bc == BC_RESET) {
         if (any(abs(pos) > world_half_extent_from_res(canvas_resolution))) {
-            reset(index, config);
+            reset(index, config, cohort);
             return; // reset writes the entity buffer itself
         }
     }

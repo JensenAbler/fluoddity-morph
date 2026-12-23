@@ -776,6 +776,23 @@ export class Evolver {
     return t * t * (3 - 2 * t);
   }
 
+  private leashTravel = 0;
+
+  /** One unit per creature change. A rest, gathering phase or ordinary
+   * breath advances nothing. Arrivals join the two ends of a crossing. */
+  get crossing(): number {
+    const mode = this.settings.motion;
+    if (mode === 'leash') return this.leashTravel;
+    if (mode === 'breathe') {
+      const b = this.breath;
+      return this.arrivals + (b.next ? clamp(2 * b.t - 1, 0, 1) : 0);
+    }
+    const leg = this.leg;
+    if (!leg || leg.mode !== mode || leg.waiting) return this.arrivals;
+    return this.arrivals + (leg.core ? leg.core.unfold
+      : clamp((leg.u - STILL_HERE) / (ALREADY_THERE - STILL_HERE), 0, 1));
+  }
+
   get steps(): number { return this.stepsFor(this.coreView.steps); }
 
   /** Keep the speed of the outgoing creature separate from the active field. */
@@ -1861,7 +1878,9 @@ export class Evolver {
     }
     const pace = cold ? COLD_SPEEDUP : 1;
     if (hi > lo) {
-      this.w += (pace * this.direction * (hi - lo) * dt) / Math.max(1, s.strideSeconds);
+      const distance = pace * dt / Math.max(1, s.strideSeconds);
+      if (this.pair && this.pair.a !== this.pair.b) this.leashTravel += distance;
+      this.w += this.direction * (hi - lo) * distance;
       if (this.w > hi || this.w < lo) {
         // A hop line never turns back: its physics already lives in the new
         // family, so it always carries on from where it arrived.

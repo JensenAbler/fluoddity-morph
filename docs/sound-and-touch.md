@@ -1,10 +1,14 @@
 # Sound and touch
 
-Tap to send a bright wave and a trailing echo across the particles. The wave lasts 1.85 seconds. It bends the image without teleporting particles or changing their velocities at impact.
+Tap during immersive playback or on a curved surface. A bright wave sends a gust through the moving particles for up to 1.85 seconds. The wave travels beyond the local mutation circle. Its impulse follows the surface and preserves existing momentum. Paused frames and flat editing retain the visual wave alone.
 
-In live immersive playback or on a curved surface, particles inside the blast also acquire a shared mutation. Each tap follows its own group for eight seconds, then the members gradually rejoin the surrounding population over four seconds. The newest tap wins where circles overlap. Up to eight groups can coexist. Paused shots and flat editing keep the visual wave alone.
+Particles near the center gain the most mutation. The amount tapers to zero at the rim. A second hit takes the same variation further with diminishing returns. Each particle keeps its own original cohort as a parent. A stationary creature can keep its mutations indefinitely. Progress through a crossing gradually blends them back into the new creature during the second half of the change. A late hit can carry over into the following creature.
 
-Hold still for a quarter of a second. Over the next 2.4 seconds the simulation ramps toward 12×. SynthEvolve holds its high note across changes in the underlying melody, then a rising Shepard tone fades in. Both stay responsive to the sound of the field. Longer holds keep shortening path transitions toward a 1.5-second minimum while the display keeps up. A sustained frame-rate drop reduces the extra simulation and path speed. Release to glide back over 2.8 seconds. Faster manual settings remain intact. The gravity controller still uses real time and measured concentration.
+With sound enabled, a tap plays a short stereo excerpt near the point of contact. Water and rolling marbles are the most common sounds. The autonomous sounds stay faint. SynthEvolve plays at 22% of its previous gain at rest and opens up with a hold. Motion, interaction and bright spots still control the underlying mix.
+
+Hold still for a quarter of a second. Over the next 2.4 seconds the simulation ramps toward 12×. SynthEvolve holds its high note, then a rising Shepard tone fades in. Longer holds keep shortening path transitions toward a 1.5-second minimum while the display keeps up.
+
+If frame time rises, the fast population fades down in stages to half, one quarter or one eighth. The rest of the particles continue at one step per frame. Gravity gathering keeps the whole population. Sustained overload at minimum density can still limit the boost. Release to restore density and glide back over 2.8 seconds. The gesture leaves faster manual settings intact.
 
 The camera starts off. The Camera panel can enable it. Motion control of path evolution is a separate opt-in setting.
 
@@ -23,4 +27,4 @@ These eight cuts use the high-quality MP3 previews of seven Freesound recordings
 | rolling | [Solar01, Glass Marbles Rolling on Wood](https://freesound.org/people/Solar01/sounds/661650/) | 0 | 5.00 | 85 Hz |
 | cascade | [Anthousai, marbles in a ceramic bowl](https://freesound.org/people/Anthousai/sounds/448179/) | 1.06 | 4.28 | 110 Hz |
 
-The strongest interaction layer is water. Bamboo punctuates crossings, rainstick follows the sweep of particles, and falling streams bring out marbles. Motion and hot spots shape the mix. A separate meter follows the energy of the accompaniment before the melody and reverb enter. As the field grows still, the lower-register synth and its arpeggios fade too.
+Water is the most prominent of the quiet background recordings. Bamboo punctuates crossings, rainstick follows the sweep of particles, and falling streams bring out marbles. Motion and hot spots shape the mix. A separate meter follows the energy of the accompaniment before the melody and reverb enter. As the field grows still, the lower-register synth and its arpeggios fade too.

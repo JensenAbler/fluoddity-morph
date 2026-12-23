@@ -21,6 +21,7 @@ import {
   ENTITY_UPDATE_UNIFORM_SIZE,
   packCanvasUniforms,
   packEntityUpdateUniforms,
+  holdStepStride,
   packPickUniforms,
 } from './uniforms.ts';
 
@@ -176,6 +177,36 @@ test('only a core birth uploads a point, reach and local drive', () => {
   assert.equal(pack(true).byteLength, ENTITY_UPDATE_UNIFORM_SIZE);
   assert.deepEqual([...pack(true).slice(22)], [.125, 2.5, .25, -.5, .75, .625]);
   assert.deepEqual([...pack(false).slice(22)], [0, 0, 0, 0, 0, 0]);
+});
+
+test('held frames keep a full first tick and thin only the extra studio ticks', () => {
+  for (const stride of [1, 2, 4, 8]) {
+    assert.equal(holdStepStride(stride, 0, true, null), 1);
+    assert.equal(holdStepStride(stride, 1, false, null), 1);
+    const step = holdStepStride(stride, 2, true, null);
+    assert.equal(step, stride);
+    const data = new Float32Array(packEntityUpdateUniforms(
+      WORLD, [512, 1024], [1, 1], 5, null, false, STRENGTHS, undefined, null, step,
+    ));
+    assert.deepEqual([...data.slice(24)], [0, 0, stride === 1 ? 0 : stride, 0]);
+    for (const count of [1, 7, 257, 9603]) {
+      let represented = 0;
+      for (let i = 0; i < Math.ceil(count / step); i++) {
+        const id = i * step;
+        assert.ok(id < count);
+        represented += Math.min(step, count - id);
+      }
+      assert.equal(represented, count);
+    }
+  }
+  assert.equal(holdStepStride(3, 1, true, null), 1);
+  const birth = { center: [0, 0, 1] as const, radius: .625, quiet: .25,
+    halfWidth: 1, wrap: true, spherical: true };
+  assert.equal(holdStepStride(8, 2, true, birth), 1);
+  const data = new Float32Array(packEntityUpdateUniforms(
+    WORLD, [512, 1024], [1, 1], 5, null, false, STRENGTHS, undefined, birth, 8,
+  ));
+  assert.deepEqual([...data.slice(24)], [0, 0, 1, .625]);
 });
 
 test('reserved lanes are left zero', () => {

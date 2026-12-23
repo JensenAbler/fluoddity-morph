@@ -86,6 +86,7 @@ import {
   NO_CAMERA,
   packCanvasUniforms,
   packEntityUpdateUniforms,
+  holdStepStride,
   packPickUniforms,
 } from './uniforms.ts';
 import { workgroupsFor } from './dispatch.ts';
@@ -184,6 +185,8 @@ export class ParticleSystem {
 
   /** Sub-steps per frame. */
   physicsSteps: number;
+  /** Interleave only the extra substeps during a hold. 1 = full population. */
+  holdStride = 1;
 
   /**
    * Coasting retention per sub-step (see entityUpdate.wgsl). 0 = off, which is
@@ -964,8 +967,10 @@ export class ParticleSystem {
     if (this.perCohort && this.frameCount > 0) this.taps.tap(x, y);
   }
 
-  prepareTaps(dt: number): readonly TapSeed[] | null {
-    const update = this.taps.advance(dt);
+  get tapClock(): number { return this.taps.clock; }
+
+  prepareTaps(crossing: number): readonly TapSeed[] | null {
+    const update = this.taps.advance(crossing);
     if (update?.changed) this.uploadConfigs();
     return update?.seeds.length ? update.seeds : null;
   }
@@ -2020,7 +2025,7 @@ export class ParticleSystem {
     const world = this.worldConfig();
     const canvasRes = this.canvasSize;
 
-    // Write every sub-step's uniforms up front. Only frameCount varies -- the
+    // Write every sub-step's uniforms up front. Frame count and stride vary. The
     // world payload is identical across the frame, which is the same reasoning
     // as the desktop's cached `_world_uniform` (ARCHITECTURE.md:658-665). It is
     // rebuilt per sub-step here only because each slice must hold a full copy.
@@ -2043,6 +2048,7 @@ export class ParticleSystem {
             this.fieldStrengths,
             this.cameraStrengths,
             this.birth,
+            holdStepStride(this.holdStride, i, this.perCohort, this.birth),
           ),
         ),
         i * this.entityUpdateStride,
@@ -2137,10 +2143,10 @@ export class ParticleSystem {
     pass.setPipeline(this.computePipeline);
     pass.setBindGroup(0, this.computeStateGroup, [slot * this.entityUpdateStride]);
     pass.setBindGroup(1, textures);
-    // Bounded by the high-water mark, not the buffer size -- see
-    // `activeEntityCount`. In the studio the two are equal, so this dispatches
-    // exactly what it always did.
-    pass.dispatchWorkgroups(workgroupsFor(this.activeEntityCount));
+    // Match the physical indices selected by this substep's uniform. The
+    // full buffer stays bound so cohort boundaries and tap IDs stay put.
+    const stride = holdStepStride(this.holdStride, slot, this.perCohort, this.birth);
+    pass.dispatchWorkgroups(workgroupsFor(Math.ceil(this.activeEntityCount / stride)));
     pass.end();
   }
 

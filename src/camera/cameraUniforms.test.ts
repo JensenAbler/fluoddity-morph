@@ -16,6 +16,7 @@ import {
   CAM_BRUSH_UNIFORM_SIZE,
   CAMERA_VIEW_UNIFORM_SIZE,
   PARTICLE_ALPHA,
+  particleDrawCount,
   SPRITE_SIZE,
   packAccumulateUniforms,
   packCamBrushUniforms,
@@ -73,6 +74,21 @@ test('the View block carries both resolutions, pan and zoom', () => {
   assert.equal(f32[5], -0.5, 'pan y');
   assert.equal(f32[6], 2.5, 'zoom');
   assert.equal(f32[7], 0, 'reserved lane must be zero');
+});
+
+test('hold thinning draws only in-range physical IDs at all stride boundaries', () => {
+  for (const level of [undefined, NaN, -1, 0, .5, 1 - 1e-9, 1, 1.5, 2, 2.99, 3, 4]) {
+    const f32 = new Float32Array(packCamBrushUniforms(VIEW, 0, -1, [], .25, level));
+    assert.equal(f32[14], .25);
+    const packed = f32[15]!;
+    assert.equal(packed, Math.fround(Math.min(3, Math.max(0, level || 0))));
+    const stride = 1 << Math.floor(packed);
+    for (const n of [0, 1, 7, 8, 9, 9600, 600001]) {
+      const count = particleDrawCount(n, level);
+      assert.equal(count, Math.ceil(n / stride));
+      assert.ok(count === 0 || (count - 1) * stride < n);
+    }
+  }
 });
 
 test('camBrush carries the sprite constants', () => {

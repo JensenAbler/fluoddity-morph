@@ -59,15 +59,18 @@ const RIPPLE_COUNT = 3;
 const RIPPLE_SECONDS = 1.85;
 export const FRAME_ASSEMBLY_UNIFORM_SIZE = 144 + 16 * RIPPLE_COUNT;
 
-/** Start a wave in display space. The field itself is never displaced. */
+/** Glow and impulse sample the same expanding front. A visual-only tap
+ * stays visual even if playback resumes while the wave is still visible. */
 export class TapRipples {
-  private readonly waves: { x: number; y: number; age: number }[] = [];
+  private readonly waves: { x: number; y: number; age: number; physical: boolean }[] = [];
 
-  tap(x: number, y: number): void {
+  get hasGusts(): boolean { return this.waves.some(w => w.physical); }
+
+  tap(x: number, y: number, physical = false): void {
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
     if (this.waves.length === RIPPLE_COUNT) this.waves.pop();
     // The assembly quad has its origin in the lower left.
-    this.waves.unshift({ x, y: 1 - y, age: 0 });
+    this.waves.unshift({ x, y: 1 - y, age: 0, physical });
   }
 
   advance(dt: number): void {
@@ -79,17 +82,37 @@ export class TapRipples {
   }
 
   pack(f32: Float32Array): void {
-    for (let i = 0; i < this.waves.length; i++) {
-      const { x, y, age } = this.waves[i]!;
+    this.writeWaves(f32);
+  }
+
+  /** Both uniform layouts reserve floats 36..47 for three xy/radius/gain
+   * records. Skip the simulation pass once the front has left the viewport.
+   * The glow and echo can continue in the assembler. */
+  packGusts(f32: Float32Array, width: number, height: number): boolean {
+    f32.fill(0, 36, 48);
+    return width > 0 && height > 0 && this.writeWaves(f32, width, height);
+  }
+
+  private writeWaves(f32: Float32Array, width = 0, height = 0): boolean {
+    let k = 36;
+    for (const { x, y, age, physical } of this.waves) {
       const t = age / RIPPLE_SECONDS;
-      const k = 36 + i * 4;
-      f32[k] = x;
-      f32[k + 1] = y;
       // Launch at 1.78 geometric-mean window lengths/s and decelerate
       // through the tail. The front never stalls or reverses direction.
-      f32[k + 2] = 1.65 * t * (2 - 1.39 * t + .39 * t * t);
-      f32[k + 3] = (1 - t * t * (3 - 2 * t)) / (1 + .65 * t);
+      const radius = 1.65 * t * (2 - 1.39 * t + .39 * t * t);
+      const gain = (1 - t * t * (3 - 2 * t)) / (1 + .65 * t);
+      if (width > 0) {
+        if (!physical || gain < .02) continue;
+        const far = Math.hypot(Math.max(x, 1 - x) * width, Math.max(y, 1 - y) * height);
+        if (radius - (.078 + .012 * radius) > far / Math.sqrt(width * height)) continue;
+      }
+      f32[k] = x;
+      f32[k + 1] = y;
+      f32[k + 2] = radius;
+      f32[k + 3] = gain;
+      k += 4;
     }
+    return k > 36;
   }
 }
 

@@ -74,7 +74,7 @@ test('healthy displays reach the ceiling, then accelerate through the path alone
   }
 });
 
-test('a hitch is tolerated, sustained frame drops ease both clocks and recovery is gradual', () => {
+test('a hold sheds density first and only prolonged severe stalls ease the boost', () => {
   const h = new PlaybackHold();
   for (let i = 0; i < 60; ++i) h.advance(1 / 60, 2, true);
   h.press(1, 0, 0);
@@ -84,34 +84,48 @@ test('a hitch is tolerated, sustained frame drops ease both clocks and recovery 
   assert.equal(h.steps(2), 12);
   const peak = h.pathRate;
   for (let i = 0; i < 24; ++i) h.advance(1 / 30, 2, true);
-  assert.ok(h.steps(2) < 12 && h.pathRate < peak);
+  assert.equal(h.steps(2), 12);
+  assert.ok(h.pathRate >= peak && h.density >= 2);
+  for (let i = 0; i < 30; ++i) h.advance(1 / 30, 2, true);
+  assert.equal(h.density, 3);
+  for (let i = 0; i < 180; ++i) h.advance(1 / 30, 2, true);
+  assert.equal(h.steps(2), 12);
+  assert.ok(h.pathRate >= peak);
+  for (let i = 0; i < 38; ++i) h.advance(1 / 16, 2, true);
+  assert.ok(h.steps(2) < 12 && h.steps(2) > 2);
   assert.equal(h.ascent, 1);
   const reduced = h.pathRate;
   for (let i = 0; i < 25; ++i) h.advance(1 / 60, 2, true);
-  assert.ok(h.pathRate <= reduced);
+  assert.ok(h.pathRate >= reduced - .01);
   for (let i = 0; i < 600; ++i) h.advance(1 / 60, 2, true);
   assert.equal(h.steps(2), 12);
   assert.ok(h.pathRate > 12);
   h.advance(.02, 2, false);
   assert.equal(h.steps(2), 2);
+  assert.equal(h.density, 0);
   assert.equal(h.ascent, 0);
   assert.equal(h.pathRate, 1);
 });
 
-test('throttled release immediately eases from the real rate without rebounding', () => {
+test('thinned release restores full density without a speed rebound', () => {
   const h = new PlaybackHold();
   h.press(1, 0, 0);
   for (let i = 0; i < 300; ++i) h.advance(1 / 60, 1, true);
   for (let i = 0; i < 18; ++i) h.advance(1 / 30, 1, true);
   h.release();
   let prior = h.pathRate;
+  let density = h.density;
+  assert.ok(density > 0);
   for (let i = 0; i < 180; ++i) {
     h.advance(1 / 60, 1, true);
     assert.ok(h.pathRate <= prior);
     if (i === 0) assert.ok(h.pathRate < prior);
+    assert.ok(h.density <= density && density - h.density < .05);
+    density = h.density;
     prior = h.pathRate;
   }
   assert.equal(h.pathRate, 1);
+  assert.equal(h.density, 0);
 });
 
 test('holding accelerates a core stay without speeding up gathering or the release blend', () => {

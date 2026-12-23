@@ -52,6 +52,7 @@ export class Soundscape {
   private wanted = false;
   private starting = false;
   private heardAt = 0;
+  private pendingTap: number | null = null;
   private stepRate = 0;
   private arrivals = -1;
   private armed = false;
@@ -74,6 +75,13 @@ export class Soundscape {
     watcher(this.wanted);
   }
 
+  /** Only accepted canvas taps. A first tap can arrive before addModule resolves. */
+  tap(x: number): void {
+    if (!this.wanted || document.hidden) return;
+    if (this.node) this.node.port.postMessage({ tap: x });
+    else this.pendingTap = x;
+  }
+
   /** From a tap or a key press, always: that is what lets the audio start. */
   toggle(): void { this.set(!this.wanted); }
 
@@ -84,6 +92,7 @@ export class Soundscape {
     try { localStorage.setItem(STORAGE_KEY, on ? '1' : '0'); } catch { /* private window */ }
     if (on) void this.start();
     else {
+      this.pendingTap = null;
       this.node?.port.postMessage({ on: false });
       // After the fade, stop the clock: a suspended context uses no battery.
       setTimeout(() => { if (!this.wanted) void this.context?.suspend(); }, 900);
@@ -150,11 +159,13 @@ export class Soundscape {
       this.scene = new Scene();
       this.heardAt = 0;
       this.node.port.postMessage({ on: this.wanted });
+      if (this.pendingTap !== null) this.tap(this.pendingTap);
     } catch (err: unknown) {
       console.warn(`The soundscape could not start: ${String(err)}`);
       this.wanted = false;
       for (const watcher of this.watchers) watcher(false);
     } finally {
+      this.pendingTap = null;
       this.starting = false;
     }
   }

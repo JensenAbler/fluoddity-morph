@@ -74,7 +74,7 @@ fn dot_signal(source: i32, n: vec3f, e: Entity, id: u32, rgb: vec3f) -> f32 {
     let dir = dot_unit(v);
     let heading = DOT_TAU * angle;
     let wave = DOT_TAU * g;
-    let cohort = u32(max(0.0, e_col_params(e).y));
+    let cohort = u32(max(0.0, tap_identity(e_col_params(e).y)));
     // The four trail sources sample the same current front buffer as TRAIL.
     // Guided letters have no such texture. They get a neutral contribution.
     if (source >= 16 && source <= 19) {
@@ -141,7 +141,8 @@ struct DotVertex {
     @location(1) @interpolate(flat) color: vec3f,
 }
 @vertex
-fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) id: u32) -> DotVertex {
+fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> DotVertex {
+    let id = draw_entity_id(instance);
     let e = entities[id];
     var out: DotVertex;
     if (e_is_dead(e) || e_size(e) <= 0.0) {
@@ -165,9 +166,19 @@ fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) id: u32)
     // Conserve its energy when expanding the footprint in the glow pass.
     let natural = e_size(e) * 1.05;
     let footprint = max(natural, half_px * 1.7);
-    let size = footprint * dots.lens.x;
+    var size = footprint * dots.lens.x;
     let ratio = natural / footprint;
-    let energy = select(max(0.1, ratio * ratio), 1.0, dots.lens.z > 0.5);
+    var energy = select(max(0.1, ratio * ratio), 1.0, dots.lens.z > 0.5);
+    if (u.flags.w > 0.0) {
+        let weight = draw_weight(instance);
+        if (dots.lens.z > 0.5) {
+            // Solid dots write depth. Shrink outgoing dots so an invisible
+            // sprite cannot occlude another. Restore coverage on survivors.
+            size *= sqrt(weight.x * weight.y);
+        } else {
+            energy *= weight.x * weight.y;
+        }
+    }
     out.local = 2.0 * strip_corner(vertex) - 1.0;
     out.clip = vec4f((pos.xy + size * out.local) * scale, z, w);
     let light = 0.21 + 0.90 * smoothstep(-1.2, 1.0, pos.z);

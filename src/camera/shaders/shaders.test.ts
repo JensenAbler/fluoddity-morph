@@ -269,7 +269,7 @@ test('camBrush.wgsl dims by cohort against a FLOORED value', () => {
   );
   assert.match(
     source,
-    /col_params\.y\s*!=\s*highlighted_cohort\(\)/,
+    /tap_identity\(in\.col_params\.y\)\s*!=\s*highlighted_cohort\(\)/,
     'the dim must apply to particles OUTSIDE the highlighted cohort',
   );
 });

@@ -9,15 +9,20 @@ class HoldBudget {
   private resting = 0;
   private elapsed = 0;
   private frames = 0;
-  private recovery = 0;
   limit = 1;
+  tier = 0;
+  strained = false;
+  private slow = 0;
 
   reset(): void {
-    this.frames = this.elapsed = this.recovery = 0;
+    this.frames = this.elapsed = 0;
     this.limit = 1;
+    this.tier = 0;
+    this.strained = false;
+    this.slow = 0;
   }
 
-  observe(dt: number, idle: boolean, load: number): void {
+  observe(dt: number, idle: boolean, load: number, density: number): void {
     if (!(dt > 0)) return;
     if (idle) {
       if (dt < .15) this.resting += (dt - this.resting) * (this.resting ? .08 : 1);
@@ -27,15 +32,26 @@ class HoldBudget {
     // One delayed animation frame is not evidence of sustained overload.
     const normal = Math.min(1 / 24, this.resting || 1 / 60);
     this.elapsed += Math.min(dt, 2 * normal);
+    // A steady 30 fps on a 60 Hz display can keep the boost. Reserve
+    // a speed fallback for severe stalls that outlast the final fade.
+    this.slow = density >= 3 && dt > Math.max(1 / 23, normal * 1.35)
+      ? Math.min(.6, this.slow + Math.min(.1, dt)) : 0;
     if (++this.frames < 7 || this.elapsed < .22) return;
     const ratio = this.elapsed / (this.frames * normal);
-    if (ratio > 1.16) {
-      this.limit = Math.max(0, Math.min(this.limit, load) - .18);
-      this.recovery = 1;
-    } else {
-      this.recovery = Math.max(0, this.recovery - this.elapsed);
-      if (!this.recovery && ratio < 1.09) this.limit = Math.min(1, this.limit + .035);
+    this.strained = ratio > 1.16;
+    if (this.strained) {
+      // Wait for each fade to finish before assessing that population.
+      // Lock in density savings for the gesture to avoid oscillating.
+      if (density >= this.tier) {
+        if (this.tier < 3) this.tier++;
+        else if (this.slow >= .5) {
+          // A heavily overloaded renderer can still miss its budget with
+          // one eighth of the population. Keep forward motion at all times.
+          this.limit = Math.max(.45, Math.min(this.limit, load) - .075);
+        }
+      }
     }
+    if (this.slow === 0) this.limit = Math.min(1, this.limit + .035);
     this.frames = this.elapsed = 0;
   }
 }
@@ -54,6 +70,7 @@ export class PlaybackHold {
   private pathTime = 0;
   private load = 0;
   private budget = new HoldBudget();
+  density = 0;
   amount = 0;
   ascent = 0;
 
@@ -77,10 +94,12 @@ export class PlaybackHold {
       this.release();
       this.position = this.amount = this.extra = this.carry = 0;
       this.load = this.ascent = this.pathTime = this.peakTime = 0;
+      this.density = 0;
       this.budget.reset();
       return;
     }
-    this.budget.observe(frameSeconds, this.position === 0, this.load);
+    if (this.position === 0 || this.pointer !== null)
+      this.budget.observe(frameSeconds, this.position === 0, this.load, this.density);
     const active = this.pointer !== null ? Math.max(0, dt - this.delay) : 0;
     this.delay = Math.max(0, this.delay - dt);
     const atPeak = Math.max(0, active - (1 - this.position) * RISE);
@@ -88,15 +107,17 @@ export class PlaybackHold {
     const t = this.position = Math.min(1, Math.max(0, this.position + delta));
     const previous = this.amount;
     this.amount = smooth(t);
+    if (active > 0) this.density = Math.min(this.budget.tier, this.density + dt * 5);
+    else this.density = previous > 0 ? this.density * this.amount / previous : 0;
     // The release envelope also scales the second stage, even after a long hold.
     this.peakTime = t ? Math.min(2, this.peakTime + atPeak) : 0;
     this.ascent = smooth(this.peakTime / 2) * this.amount;
     // Release from the rate we actually reached, even on a throttled display.
     const requested = !active && previous > 0 ? this.load * this.amount / previous : this.amount;
     this.load = Math.min(requested, this.load + dt * .7, Math.max(this.budget.limit, this.load - dt * .85));
+    // Pause additional path acceleration while frame time is elevated.
     if (!t) this.pathTime = 0;
-    else if (this.load === 1) this.pathTime += atPeak;
-    else if (active > 0 && this.budget.limit < 1) this.pathTime = Math.max(0, this.pathTime - dt * 2);
+    else if (this.load === 1 && !this.budget.strained) this.pathTime += atPeak;
     // Carry fractional ticks between frames so the average speed is continuous.
     const target = Math.max(0, PEAK - base) * this.load;
     this.extra = Math.round(target + this.carry);

@@ -44,6 +44,7 @@ import {
   ACCUMULATE_UNIFORM_SIZE,
   CAM_BRUSH_UNIFORM_SIZE,
   CAMERA_VIEW_UNIFORM_SIZE,
+  particleDrawCount,
   packAccumulateUniforms,
   packCamBrushUniforms,
   packCameraViewUniforms,
@@ -74,6 +75,9 @@ export interface CameraFrame {
   /** Guided solves particles on the CPU and has no GPU trail-map texture. */
   readonly particlesOnly?: boolean;
   readonly entityCount: number;
+  /** Continuous thinning level for live holds. Entity buffers stay full. */
+  readonly holdDensity?: number;
+  readonly tapClock?: number;
   /**
    * WHICH COLOUR MODE, as the integer `camBrush.wgsl` switches on.
    *
@@ -240,7 +244,7 @@ export class Camera {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.tapUniforms = device.createBuffer({
-      label: 'tap circles', size: 16 * 9, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      label: 'tap circles and fronts', size: 16 * 12, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.dotUniforms = device.createBuffer({
       label: 'DotSettings', size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -573,6 +577,8 @@ export class Camera {
         frame.highlightedCohort ?? -1,
         frame.swatchColors ?? [],
         frame.cohortColorFade ?? 0,
+        frame.holdDensity,
+        frame.tapClock,
       ),
     );
     queue.writeBuffer(this.accumUniforms, 0, packAccumulateUniforms(samples));
@@ -702,16 +708,24 @@ export class Camera {
     pass.end();
   }
 
-  /** Run only for accepted live taps. The render pipeline keeps its own
-   * read-only entity binding. This pass writes just the cohort ID. */
+  /** A tap assigns members once. The front delivers its impulse once per
+   * displayed frame, before the physics ticks and blur samples. */
   markTaps(encoder: GPUCommandEncoder, frame: CameraFrame,
-    seeds: readonly { x: number; y: number; id: number }[]): void {
+    seeds: readonly { x: number; y: number; id: number }[],
+    waves: { readonly hasGusts: boolean; packGusts(data: Float32Array, w: number, h: number): boolean },
+    frameDt: number, steps: number, sqrtWorldSize: number): void {
     const pipeline = this.tapPipeline;
-    if (!pipeline || !seeds.length) return;
+    if (!pipeline || (!seeds.length && !waves.hasGusts)) return;
     const depth = this.state.sphere.spherical && !this.state.usesTrailMap(frame.particlesOnly);
-    const data = new Float32Array(36);
+    const data = new Float32Array(48);
     const [w, h] = frame.windowSize;
-    data.set([seeds.length, Number(depth), Math.min(.13, .20 * Math.min(w, h) / Math.sqrt(w * h))]);
+    const gust = frameDt > 0 && waves.packGusts(data, w, h);
+    if (!seeds.length && !gust) return;
+    // Bound the impulse even on slow frames or small worlds. Extra physics
+    // ticks carry momentum farther, so ease the impulse during fast forward.
+    const gain = gust ? Math.min(.004, .0036 * 60 * frameDt /
+      (Math.max(1, sqrtWorldSize) * Math.sqrt(Math.max(1, steps)))) : 0;
+    data.set([seeds.length, Number(depth), Math.min(.13, .20 * Math.min(w, h) / Math.sqrt(w * h)), gain]);
     seeds.forEach(({ x, y, id }, i) => data.set([2 * x - 1, 1 - 2 * y, id], 4 + 4 * i));
     this.device.queue.writeBuffer(this.tapUniforms, 0, data);
     const groups: GPUBindingResource[][] = [
@@ -789,7 +803,7 @@ export class Camera {
     pass.setBindGroup(0, this.particleGroup);
     // 4 vertices per entity, instanced. No vertex buffer -- the quad comes from
     // the vertex index and the entity from the instance index.
-    pass.draw(4, frame.entityCount);
+    pass.draw(4, particleDrawCount(frame.entityCount, frame.holdDensity));
     pass.end();
   }
 
