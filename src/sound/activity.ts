@@ -102,8 +102,8 @@ export class Activity {
     // A sweep of seeds follows uncomplicated travel. Crossings bring out
     // clacks and bubbles, turns agitate the water, falls set the balls rolling.
     out[0] = layer * (.05 + .38 * transition) * (1 - .65 * interaction);
-    out[1] = layer * interaction * (.32 + .37 * transition);
-    out[2] = layer * (.3 * swirl + .3 * interaction * transition);
+    out[1] = layer * interaction * (.085 + .16 * transition);
+    out[2] = layer * (.13 + .35 * swirl + interaction * (.46 + .38 * transition));
     out[3] = layer * (.1 + .19 * down + .45 * transition) * (.56 + .44 * interaction);
 
     // Use a different material for each gesture, weighted by what the
@@ -111,7 +111,7 @@ export class Activity {
     if (inTransit && !this.crossing) this.next = now;
     this.crossing = inTransit;
     if (now >= this.next && motion > .06 && glow > .08) {
-      const weights = [.75 - .48 * interaction, .26 + interaction, .38 + swirl + .48 * interaction,
+      const weights = [.75 - .48 * interaction, .10 + .28 * interaction, 1.18 + swirl + .95 * interaction,
         .56 + .72 * motion + down];
       if (this.voice >= 0) weights[this.voice]! *= .16;
       let draw = this.random() * weights.reduce((s, n) => s + n, 0);
@@ -122,7 +122,7 @@ export class Activity {
     }
     if (now < this.end && this.voice >= 0) {
       const envelope = unit(Math.min((now - this.start) * 4, (this.end - now) * 2));
-      const level = this.voice === 1 || this.voice === 2 ? .28 + .72 * interaction : 1;
+      const level = this.voice === 1 ? .12 + .46 * interaction : 1;
       out[this.voice] = unit(out[this.voice]! + envelope * level * layer * (.85 + .42 * transition));
     }
     return out;

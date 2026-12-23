@@ -17,6 +17,7 @@ import {
   BLOOM_DOWNSAMPLE_UNIFORM_SIZE,
   BLOOM_UPSAMPLE_UNIFORM_SIZE,
   FRAME_ASSEMBLY_UNIFORM_SIZE,
+  TapRipples,
   NO_OVERLAYS,
   RETICLE_STYLES,
   RETICLE_STYLE_INDEX,
@@ -271,6 +272,40 @@ test('NO_OVERLAYS leaves every overlay switch at exactly zero', () => {
   assert.equal(f32[11], 0.0, 'field_opacity');
   assert.equal(f32[14], 0.0, 'reticle_radius');
   assert.equal(new Int32Array(buffer)[16], 0, 'reticle_dashed');
+});
+
+test('a tap follows viewport coordinates across orientation, crop and source flips', () => {
+  const waves = new TapRipples();
+  const frame = (flipped = false) => new Float32Array(packFrameAssemblyUniforms(
+    VIEW, prefs(), false, flipped ? {
+      ...NO_OVERLAYS, capture: { scale: [.5, .5], offset: [.25, .25] },
+    } : NO_OVERLAYS, flipped, waves,
+  )).slice(36);
+  const idle = new Float32Array(12);
+  assert.deepEqual(frame(), idle);
+  waves.tap(-.1, .5);
+  waves.tap(NaN, .5);
+  assert.deepEqual(frame(), idle);
+  waves.tap(.25, .125);
+  assert.deepEqual([...frame().slice(0, 4)], [.25, .875, 0, 1]);
+  waves.advance(.6);
+  const peak = frame();
+  assert.ok(peak[2]! > .4 && peak[3]! > 0 && peak[3]! < 1);
+  assert.deepEqual(frame(true), peak);
+  waves.tap(.5, .5);
+  assert.deepEqual(frame().slice(4, 8), peak.slice(0, 4));
+  waves.advance(1.3);
+  assert.deepEqual(frame().slice(4), idle.slice(4));
+  assert.ok(frame()[3]! > 0);
+  waves.advance(.6);
+  assert.deepEqual(frame(), idle);
+});
+
+test('repeated taps retain only the three newest waves', () => {
+  const waves = new TapRipples();
+  for (let i = 1; i <= 4; ++i) waves.tap(i / 4, .5);
+  const packed = new Float32Array(packFrameAssemblyUniforms(VIEW, prefs(), false, NO_OVERLAYS, false, waves));
+  assert.deepEqual([packed[36], packed[40], packed[44]], [1, .75, .5]);
 });
 
 test('the reserved trailing lane is zero', () => {

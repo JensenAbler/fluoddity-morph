@@ -64,6 +64,11 @@ const hostileStorage: PreferenceStorage = {
 // Coercion -- the explicit type map the plan asks for
 // ---------------------------------------------------------------------------
 
+test('a fresh visitor gets room to accelerate, saved speeds survive', () => {
+  assert.equal(loadPreferences(fakeStorage()).physicsSteps, 1);
+  assert.equal(loadPreferences(fakeStorage('{"physicsSteps":5}')).physicsSteps, 5);
+});
+
 test('every preference has a declared kind', () => {
   // The `satisfies` clause enforces this at compile time; asserting it at
   // runtime too catches a default added without a kind, which `satisfies` on a

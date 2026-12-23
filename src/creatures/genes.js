@@ -62,20 +62,47 @@ function born(c, rule, world, colors, rng) {
 }
 
 /**
+ * Rewire whole waves to compare the two sensors. Some respond to the
+ * difference across the heading, others to what both sides have in common.
+ * A second scale lets faint trails and dense channels drive different waves.
+ * Keep the output phases intact so the empty-space drive can survive.
+ */
+function split(rule, ratio, rng) {
+  const out = rule.slice(), fine = new Set(some(3 + Math.floor(5 * rng()), rng));
+  const polarity = rng() < .5 ? 1 : -1;
+  for (const i of every) {
+    const detail = fine.has(i), scale = detail ? ratio : 1 / ratio;
+    const sign = detail ? polarity : -polarity;
+    for (let j = 8 * i; j < 8 * i + 2; j++) {
+      // Rotate the two inputs toward matched or opposed weights without
+      // discarding the parent's sensitivity to this direction.
+      const strength = scale * Math.hypot(rule[j], rule[j + 2]);
+      const angle = Math.PI / 4 + .22 * gauss(rng);
+      out[j] = strength * Math.sign(rule[j] || 1) * Math.cos(angle);
+      out[j + 2] = strength * sign * Math.sign(rule[j] || 1) * Math.sin(angle);
+    }
+  }
+  return out;
+}
+
+/**
  * A wild child. Nothing about it is a small step: a leap is one creature's rule
  * mutated hard, a chimera is half of one rule and half of another, and a mosaic
  * takes every wave from a different creature. The physics come from yet another
  * and are shaken too. Both picks return a random
  * { name, project }.
  */
-export function conceiveWild(pick, pickBody, rng) {
+export function conceiveWild(pick, pickBody, rng, far = false) {
   const way = rng(), a = pick(), b = pick(), body = pickBody();
   const p = single(a.project, rng), q = single(b.project, rng), c = single(body.project, rng);
   let how, amount, rule, parents;
-  if (way < 0.35) {
+  if (far && way < .45) {
+    how = 'split'; amount = 2 + 3 * rng(); parents = [a.name, body.name];
+    rule = split(p.rule, amount, rng);
+  } else if (way < (far ? .64 : .35)) {
     how = 'leap'; amount = 0.35 + 0.5 * rng(); parents = [a.name, body.name];
     rule = mutate(p.rule, amount, every, rng);
-  } else if (way < 0.65) {
+  } else if (way < (far ? .81 : .65)) {
     how = 'chimera'; amount = 0.05 + 0.25 * rng(); parents = [a.name, b.name];
     rule = p.rule.slice();
     for (const i of some(5, rng)) for (let k = 0; k < 8; k++) rule[8 * i + k] = q.rule[8 * i + k];
@@ -84,7 +111,7 @@ export function conceiveWild(pick, pickBody, rng) {
     how = 'mosaic'; amount = 0.05 + 0.25 * rng(); parents = [body.name];
     rule = mutate(every.flatMap(i => single(pick().project, rng).rule.slice(8 * i, 8 * i + 8)), amount, every, rng);
   }
-  return { how, amount, parents, project: born(nudge({ ...c }, 0.5, rng), rule, body.project.world,
+  return { how, amount, parents, project: born(nudge(c, far ? .78 : .5, rng), rule, body.project.world,
     { colorSensitivity: p.colorSensitivity, colorOffset: rng() }, rng) };
 }
 

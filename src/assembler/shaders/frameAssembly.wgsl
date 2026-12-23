@@ -43,6 +43,7 @@ struct FrameAssemblyUniforms {
     // preview on the frame the line arms.
     line       : vec4f,
     sphere     : vec4f,   // x: midtone lift   yzw: reserved
+    ripples    : array<vec4f, 3>, // xy: tap, z: radius, w: strength
 }
 
 @group(0) @binding(0) var<uniform> u : FrameAssemblyUniforms;
@@ -150,6 +151,23 @@ fn asinh_f32(x: f32) -> f32 {
     return log(x + sqrt(x * x + 1.0));
 }
 
+// A compact travelling pulse. The motion changes sign behind the crest
+// before the image returns to its original coordinates. Only existing light
+// carries the wave. On a dark background there is no painted circle.
+fn ripple_at(p: vec2f, radius: f32, strength: f32) -> vec3f {
+    let r = length(p);
+    let phase = (r - radius) / (0.064 + radius * 0.015);
+    if (phase < -2.4 || phase > 1.0) { return vec3f(0.0); }
+    let front = 1.0 - smoothstep(0.0, 1.0, abs(phase));
+    let wake = 1.0 - smoothstep(0.0, 1.3, abs(phase + 1.1));
+    let normal = p / max(r, 0.018);
+    let tangent = vec2f(-normal.y, normal.x);
+    let shift = 0.009 * (front - 0.55 * wake) * normal
+              + 0.004 * (wake - 0.5 * front) * tangent;
+    let light = 1.9 * front * front + 0.54 * wake;
+    return vec3f(shift, light) * strength;
+}
+
 @fragment
 fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // THE CAPTURE REMAP, and it is the first thing that happens because
@@ -175,7 +193,21 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // the accumulate pass is one of those -- skipping it skips a mirror. Flipped
     // AFTER the capture remap: the crop rect is described in the accumulator's
     // orientation, and in the HDR target that same content sits at 1 - y.
-    let source_uv = select(uv, vec2f(uv.x, 1.0 - uv.y), source_flipped());
+    // Measure radii in units of the geometric mean of the window sides.
+    // The same displaced coordinates feed the particles and their bloom.
+    var wave = vec3f(0.0);
+    if (u.ripples[0].w > 0.0) {
+        let size = u.canvas_res.zw;
+        let metric = size * inverseSqrt(size.x * size.y);
+        for (var i = 0u; i < 3u; i++) {
+            let tap = u.ripples[i];
+            if (tap.w == 0.0) { break; }
+            wave += ripple_at((uv - tap.xy) * metric, tap.z, tap.w);
+        }
+        wave = vec3f(wave.xy / metric, min(2.3, wave.z));
+    }
+    let sample_uv = uv - wave.xy;
+    let source_uv = select(sample_uv, vec2f(sample_uv.x, 1.0 - sample_uv.y), source_flipped());
     var color = textureSampleLevel(source, tex_sampler, source_uv, 0.0).rgb;
 
     // -- bloom, added in linear space where adding light is meaningful --
@@ -201,6 +233,12 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
         // inherits the source's orientation and flips with it.
         let bloom_uv = vec2f(source_uv.x, 1.0 - source_uv.y);
         color += textureSampleLevel(bloom_tex, tex_sampler, bloom_uv, 0.0).rgb * u.tone.x;
+    }
+
+    // Hold the colour of dim filaments and let the hottest cores pearlesce.
+    if (wave.z > 0.0) {
+        let peak = max(color.r, max(color.g, color.b));
+        color += (color + vec3f(0.10 * peak)) * wave.z;
     }
 
     // -- exposure, then tone --

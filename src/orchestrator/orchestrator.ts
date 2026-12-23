@@ -162,6 +162,7 @@ import {
 import { type Checkpoint, CheckpointStore } from './clipboardCommands.ts';
 import { MorphTimeline, startOf } from '../morph/morph.ts';
 import { Evolver } from '../evolve/evolve.ts';
+import { PlaybackHold } from '../ui/playbackHold.ts';
 import { heldCohortFade, releasesCohortFade } from '../evolve/cohortFadeHold.ts';
 import { Telemetry, r4 } from '../telemetry/telemetry.ts';
 import { DepthLog, sphereView } from '../telemetry/sphereDepth.ts';
@@ -429,6 +430,7 @@ export class Orchestrator implements CommandBus {
    * The pool persists in localStorage; everything else is session state.
    */
   private readonly evolver = new Evolver();
+  readonly playbackHold = new PlaybackHold();
   /** The creature judge, and the worker that breeds and looks ahead for it. */
   private readonly creatures = new Creatures(workerScout());
   /** Cohort colour fade, held after Evolve stops. See `cohortFadeHold.ts`. */
@@ -1047,6 +1049,8 @@ export class Orchestrator implements CommandBus {
     // on, Evolve's clock runs only while the camera sees motion -- a still room
     // holds the evolution where it is. Null = motion is not in charge.
     const frameDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+    this.playbackHold.advance(frameDt, Math.max(1, Math.trunc(this.prefs.physicsSteps)),
+      !this.paused && this.recorder === null && !this.letters.system);
     if (!this.paused) this.camera.state.sphere.advance(frameDt);
     const motionRate = this.paused ? null : (this.webcam?.stepEvolveRate(frameDt) ?? null);
     this.lastMotionRate = motionRate;
@@ -1056,7 +1060,7 @@ export class Orchestrator implements CommandBus {
     if (this.evolver.running && !this.paused && motionRate !== 0) {
       const dt = frameDt * (motionRate ?? 1);
       Object.assign(this.evolver.coreView, {
-        steps: Math.max(1, Math.trunc(this.recorder?.settings.physicsSteps ?? this.prefs.physicsSteps)),
+        steps: this.playbackHold.steps(Math.max(1, Math.trunc(this.recorder?.settings.physicsSteps ?? this.prefs.physicsSteps))),
         sqrtWorldSize: this.system.sqrtWorldSize,
         gathered: this.wasFalling ? this.gathered?.value ?? null : null,
         nearby: this.wasFalling ? this.gathered?.nearby ?? null : null,
@@ -1074,7 +1078,7 @@ export class Orchestrator implements CommandBus {
       }
       this.evolver.setIncomingSpeeds(this.probesEnabled
         ? this.temperatureProbe?.motionStarts(performance.now(), this.system.sqrtWorldSize) : undefined);
-      const next = this.evolver.step(dt);
+      const next = this.evolver.step(dt, this.playbackHold.pathRate);
       if (next !== null) this.setProject(next);
     }
     if (this.drift.running && !this.paused) {
@@ -1543,6 +1547,8 @@ export class Orchestrator implements CommandBus {
       );
     }
 
+    // Both the display and the recording have now sampled the same wave.
+    this.assembler.ripples.advance(frameDt);
     resolveTimedFrame(encoder);
     this.device.queue.submit([encoder.finish()]);
     afterTimedSubmit();
@@ -1574,6 +1580,7 @@ export class Orchestrator implements CommandBus {
         byCohort: config.colorByCohort ? 1 - this.cohortFade : 0,
         steps: this.system.physicsSteps,
         transition: this.evolver.transition,
+        hold: this.playbackHold.amount,
         glow: this.pictureProbe?.value.glow,
         cohorts: config.cohorts,
         dt: frameDt,
@@ -1690,7 +1697,7 @@ export class Orchestrator implements CommandBus {
         ? recording.settings.physicsSteps
         : Math.max(1, Math.trunc(this.prefs.physicsSteps));
     // A birth's speed envelope extends into the next crossing.
-    const steps = this.evolver.stepsFor(own);
+    const steps = this.evolver.stepsFor(recording ? own : this.playbackHold.steps(own));
     const samples =
       recording !== null ? recording.settings.motionBlurSamples : this.prefs.motionBlurSamples;
 
@@ -4712,6 +4719,11 @@ export class Orchestrator implements CommandBus {
    */
   get cameraState(): CameraState {
     return this.camera.state;
+  }
+
+  /** Tap location in window fractions, measured from the upper left. */
+  ripple(x: number, y: number): void {
+    this.assembler.ripples.tap(x, y);
   }
 
   get showingTrailMap(): boolean {

@@ -136,7 +136,7 @@ const MUTATION_GENE = GENES.findIndex((g) => g.label === 'mutation');
 /**
  * Path mode: how far either side of a leg's midpoint (as a fraction of the
  * leg's time) the cohort twists take to melt away and to come back when the
- * cohort count changes. 0.2 = 40% of the leg, 10 s at the default stride.
+ * cohort count changes. 0.2 = 40% of the leg, 30 s at the default stride.
  */
 const COHORT_MELT_HALF_WIDTH = 0.2;
 /** Breathe mode: a big breath lasts this many ordinary breaths. */
@@ -200,7 +200,7 @@ export function familyOf(project: Project): string {
 
 /**
  * Path mode: half the width (as a fraction of the leg's time) of the jump
- * physics makes between two families. 0.05 = 10% of the leg, 2.5 s at the
+ * physics makes between two families. 0.05 = 10% of the leg, 7.5 s at the
  * default stride: the creature hops over the in-between physics rather than
  * lingering in it.
  */
@@ -412,7 +412,7 @@ export const DEFAULT_SETTINGS: EvolveSettings = {
   settingWander: 0.03,
   exploration: 0.6,
   focusSeconds: 45,
-  strideSeconds: 25,
+  strideSeconds: 75,
   colorSeconds: 240,
   familyHop: 0.15,
   linger: 0.4,
@@ -1596,7 +1596,7 @@ export class Evolver {
   }
 
   /** Travel one leg. Carry any remaining frame time into the next one. */
-  private stepPath(dt: number): Project | null {
+  private stepPath(dt: number, pathRate: number): Project | null {
     const s = this.settings;
     if (this.leg === null) {
       const first = this.focus ?? this.pick();
@@ -1612,19 +1612,20 @@ export class Evolver {
     // hurry on to the favorite ahead (the speed-up below). It never turns
     // back, never abandons the leg, and blames no favorite for the cold.
     const cold = this.temperature.cold;
+    const stride = (cold ? COLD_SPEEDUP : 1) * dt * pathRate / Math.max(1, s.strideSeconds);
     if (leg.departure) {
       leg.departingSeconds += dt;
-      const progress = leg.core ? 0 : leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
+      const progress = leg.core ? 0 : leg.u + stride;
       if (leg.departure.depart(leg.departingSeconds, progress, this.coreView.steps, this.pace.fast))
         leg.departure = null;
     }
 
     const prev = this.genes.map((g) => [...g.x]);
     if (leg.core) {
-      this.stepCore(leg, leg.core, dt);
+      this.stepCore(leg, leg.core, dt, pathRate);
       if (leg.core.phase !== 'done') return this.current();
     }
-    const u = leg.core ? 1 : leg.u + ((cold ? COLD_SPEEDUP : 1) * dt) / Math.max(1, s.strideSeconds);
+    const u = leg.core ? 1 : leg.u + stride;
     if (u >= 1) {
       // ARRIVED: every gene on the planned target, then straight on.
       let arrived = leg.to;
@@ -1752,10 +1753,10 @@ export class Evolver {
   }
 
   /** One frame of a leg through the core: the old creature falling in, or the new one as saved. */
-  private stepCore(leg: NonNullable<Evolver['leg']>, core: Core, dt: number): void {
+  private stepCore(leg: NonNullable<Evolver['leg']>, core: Core, dt: number, pathRate = 1): void {
     if (dt > 0) {
       if (core.phase !== 'fall' && this.ran > this.coreView.steps) this.pace.next(dt);
-      if (core.step(dt, this.ran, this.coreView, this.pace.fast, leg.departure)) {
+      if (core.step(dt, this.ran, this.coreView, this.pace.fast, leg.departure, pathRate)) {
         leg.departure = null;
         this.legacyTwists = false;
         this.hashHold = null;
@@ -1795,7 +1796,7 @@ export class Evolver {
   }
 
   /** Advance the target point and every spring by `dt` seconds; return the project to show. */
-  step(dt: number): Project | null {
+  step(dt: number, pathRate = 1): Project | null {
     if (!this.running || this.base === null || this.pool.length === 0) return null;
     const s = this.settings;
     const spread = this.ruleSpread();
@@ -1828,7 +1829,8 @@ export class Evolver {
       this.planned = null;
       this.circleAge = null;
     }
-    if (PLANNED.includes(s.motion) || s.motion === 'classic') return this.stepPath(dt);
+    if (PLANNED.includes(s.motion) || s.motion === 'classic') return this.stepPath(dt, pathRate);
+    dt *= pathRate;
     if (s.motion === 'breathe') return this.stepBreathe(dt);
 
     // THE TARGET POINT glides at a steady pace along its line. At an end it

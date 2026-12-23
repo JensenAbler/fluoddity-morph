@@ -17,9 +17,10 @@ import { Scene, type Look } from './scene.ts';
 import { projectFlat, projectGlobe } from './place.ts';
 import { SoundProbe } from './soundProbe.ts';
 import processorUrl from './processor.js?url';
+import { loadRecordings } from './recordings.ts';
 
 const STORAGE_KEY = 'fluoddity-morph-sound';
-const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
 
 /** What the Orchestrator knows about the frame it just submitted. */
 export interface Heard {
@@ -36,6 +37,7 @@ export interface Heard {
   readonly dt: number;
   readonly arrivals: number;
   readonly transition: number;
+  readonly hold: number;
   readonly glow?: number | undefined;
   readonly cohorts: number;
 }
@@ -141,6 +143,7 @@ export class Soundscape {
           numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
         });
         this.node.connect(this.context.destination);
+        void loadRecordings(this.context, this.node.port);
       }
       this.probe ??= new SoundProbe(this.device);
       this.scene = new Scene();
@@ -185,7 +188,7 @@ export class Soundscape {
       const dt = this.heardAt > 0 ? Math.min(0.5, at - this.heardAt) : 0.05;
       this.heardAt = at;
       const sound = this.scene.hear(reading, look, at, dt);
-      this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
+      this.node.port.postMessage({ ...sound, hold: frame.hold }, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
     });
   }
 }

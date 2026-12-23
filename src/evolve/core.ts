@@ -108,13 +108,14 @@ export class Core {
   }
 
   /** One frame. Only the first frame with the new creature returns true. */
-  step(dt: number, ran: number, view: CoreView, fast = FAST, departing?: Core | null): boolean {
+  step(dt: number, ran: number, view: CoreView, fast = FAST, departing?: Core | null, pathRate = 1): boolean {
     if (this.waiting > 0) {
       this.waiting = Math.max(0, this.waiting - dt);
       return false;
     }
     if (this.phase !== 'fall') this.released += dt;
-    this.clock += dt;
+    // The stay belongs to the tour clock. The pull and release use real time.
+    this.clock += dt * (this.phase === 'stay' ? pathRate : 1);
     this.ticks += ran;
     const falling = this.phase === 'fall';
     if (falling) {

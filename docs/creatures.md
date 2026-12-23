@@ -12,6 +12,12 @@ Jensen asked for a system that "steers us towards things that feel novel compare
 
 They meet in `src/creatures/breeder.js`, which runs in a worker during each leg and settles the stop *after* the one on its way.
 
+## Wild births
+
+The risk slider sets how often a newborn is Wild. Two in three Wild searches aim beyond familiar appearances. They can rewire sensors at two scales, try unlikely pairs of traits and explore directions that the taste model would normally avoid. The worker grows the candidate first and checks all 20 measured traits. It requires at least 0.40 visual distance from the closest member of the pool and 0.45 from recent arrivals. The path still has to pass rehearsal. When no candidate qualifies within the search budget the tour can use a regular stop.
+
+See [Sound and touch](sound-and-touch.md) for the 75-second default stride, live controls, and recording credits.
+
 ## Birth gravity
 
 Some creatures move freely from a dense start but barely move when scattered. Path 27 brings these in through a moving patch of radial gravity. The **cores** slider controls the share of stops (default 0.25). At zero the planner treats them as ordinary creatures. The rules and saved physics stay intact.

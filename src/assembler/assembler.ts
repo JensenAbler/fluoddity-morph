@@ -42,6 +42,7 @@ import type { CameraView } from '../camera/cameraUniforms.ts';
 import type { DisplayPreferences } from '../prefs/preferences.ts';
 import {
   FRAME_ASSEMBLY_UNIFORM_SIZE,
+  TapRipples,
   packFrameAssemblyUniforms,
   type OverlayState,
 } from './assemblerUniforms.ts';
@@ -55,6 +56,7 @@ export class Assembler {
   private readonly targets: RenderTargets;
   private readonly outputFormat: GPUTextureFormat;
   readonly bloom: Bloom;
+  readonly ripples = new TapRipples();
 
   private pipeline: GPURenderPipeline | null = null;
   private uniformLayout: GPUBindGroupLayout | null = null;
@@ -258,6 +260,7 @@ export class Assembler {
         // is stored upside down relative to it -- see frameAssembly.wgsl. Decided
         // here by identity, so no caller has to know which one it handed over.
         source === this.targets.hdr,
+        this.ripples,
       ),
     );
 

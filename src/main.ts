@@ -59,6 +59,7 @@ import { detectMobile, mobileModeFromValue, resolveMobile } from './ui/mobile.ts
 import { bindSphere } from './ui/sphereBinding.ts';
 import { bindDepth } from './ui/depthPanel.ts';
 import { bindTouch } from './ui/touchBinding.ts';
+import { bindPlaybackHold } from './ui/playbackHold.ts';
 import { Panel } from './ui/panel.ts';
 import { fpsFrom, startBand, stepBand } from './perf/fpsBand.ts';
 
@@ -217,12 +218,8 @@ async function start(): Promise<void> {
 
   // THE CAMERA, made once for the session and handed to both halves below:
   // the Orchestrator runs its GPU passes, the panel's Camera tab drives it.
-  // Making it costs four small shader compiles and five 256-square textures --
-  // The camera opens at page load (Jensen, Nov 20 2026); `?nocamera` for a
-  // camera-free start. Not awaited: the permission prompt must not hold up
-  // the first frame.
+  // Only a deliberate action in the Camera panel opens the device.
   const webcam = await Webcam.create(device, STUDIO_CAMERA_STORAGE_KEY);
-  if (!params.has('nocamera')) void webcam.start();
 
   const orchestrator = await Orchestrator.create({
     device,
@@ -382,9 +379,7 @@ async function start(): Promise<void> {
   // visit after starts straight in the app. Help > Welcome is how you get it
   // back, and Help > Controls/Guide (or `H`) is where the details went.
   //
-  // NO FIRST-VISIT DEVICE TEST ANY MORE. Every visit, first or not, starts at
-  // the defaults (5x physics, the default world size), even if a slow device
-  // lags. Old records the test wrote are put back in `loadPreferences`.
+  // A new visit uses the default speed. Saved speeds still take precedence.
 
   // --- the URL settings prompt ----------------------------------------------
   //
@@ -817,6 +812,9 @@ async function start(): Promise<void> {
   // can stop what has already run. `inputBinding.ts` therefore IGNORES touch
   // pointers itself, which is the only place with the standing to do it. See
   // `isTouch` there.
+  bindPlaybackHold(canvas, orchestrator.playbackHold,
+    () => !cameraState.sphere.enabled && orchestrator.activeMouseMode !== 'select',
+    (x, y) => orchestrator.ripple(x, y));
   const touch = mobile
     ? bindTouch({
         surface,

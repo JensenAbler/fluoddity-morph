@@ -32,7 +32,7 @@ export const BLOOM_DOWNSAMPLE_UNIFORM_SIZE = 16;
 export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
 
 /**
- * `FrameAssemblyUniforms` -- 144 bytes.
+ * `FrameAssemblyUniforms` -- 192 bytes.
  *
  *   canvas_res : vec4f  (16)  offset 0    xy canvas, zw window
  *   camera     : vec4f  (16)  offset 16   xy pan, z zoom or sphere pose (see writeView)
@@ -45,6 +45,7 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  *   capture    : vec4f  (16)  offset 96   xy uv scale  zw uv offset
  *   line       : vec4f  (16)  offset 112  xy anchor  zw cursor (canvas uv)
  *   sphere     : vec4f  (16)  offset 128  x midtone lift, yzw reserved
+ *   ripples    : vec4f × 3    offset 144  xy tap (Y up), z radius, w envelope
  *
  * The lane at 80 was reserved for Step 9's field state and Step 10's reticle
  * state; both landed in `tone` and `reticle` instead, and the recording crop box
@@ -54,7 +55,40 @@ export const BLOOM_UPSAMPLE_UNIFORM_SIZE = 16;
  * invariant 7 asks for. Keeping this comment and the WGSL struct in step is the
  * whole cost, and `shaders.test.ts` checks both.
  */
-export const FRAME_ASSEMBLY_UNIFORM_SIZE = 144;
+const RIPPLE_COUNT = 3;
+export const FRAME_ASSEMBLY_UNIFORM_SIZE = 144 + 16 * RIPPLE_COUNT;
+
+/** Start a wave in display space. The field itself is never displaced. */
+export class TapRipples {
+  private readonly waves: { x: number; y: number; age: number }[] = [];
+
+  tap(x: number, y: number): void {
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+    if (this.waves.length === RIPPLE_COUNT) this.waves.pop();
+    // The assembly quad has its origin in the lower left.
+    this.waves.unshift({ x, y: 1 - y, age: 0 });
+  }
+
+  advance(dt: number): void {
+    for (let i = this.waves.length - 1; i >= 0; --i) {
+      const w = this.waves[i]!;
+      w.age += dt;
+      if (w.age >= 1.85) this.waves.pop();
+    }
+  }
+
+  pack(f32: Float32Array): void {
+    for (let i = 0; i < this.waves.length; i++) {
+      const { x, y, age } = this.waves[i]!;
+      const t = age / 1.85;
+      const k = 36 + i * 4;
+      f32[k] = x;
+      f32[k + 1] = y;
+      f32[k + 2] = 1.83 * t * (1 - .18 * t);
+      f32[k + 3] = (1 - t * t * (3 - 2 * t)) / (1 + .65 * t);
+    }
+  }
+}
 
 /**
  * Pack one bloom downsample level.
@@ -226,6 +260,7 @@ export function packFrameAssemblyUniforms(
   bloomAvailable: boolean,
   overlays: OverlayState,
   sourceFlipped = false,
+  ripples?: TapRipples,
 ): ArrayBuffer {
   const buffer = new ArrayBuffer(FRAME_ASSEMBLY_UNIFORM_SIZE);
   const f32 = new Float32Array(buffer);
@@ -318,6 +353,7 @@ export function packFrameAssemblyUniforms(
   f32[25] = capture.scale[1];
   f32[26] = capture.offset[0];
   f32[27] = capture.offset[1];
+  ripples?.pack(f32);
 
   return buffer;
 }

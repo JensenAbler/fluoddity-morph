@@ -207,7 +207,8 @@ test('measured travel, encounters and rendered highlights are independent contro
   const glide = sample(.009, false), collide = sample(.009, true);
   assert.ok(Math.abs(glide[5]! - collide[5]!) < .01);
   assert.ok(glide[7]! < .01 && collide[7]! > .95);
-  assert.ok(collide[1]! > glide[1]! + .18 && collide[3]! > glide[3]!);
+  assert.ok(collide[2]! > glide[2]! + .4 && collide[2]! > 2 * collide[1]!);
+  assert.ok(collide[1]! > glide[1]! && collide[3]! > glide[3]!);
   assert.ok(sample(.002, true)[6]! < collide[6]! * .55);
   const dim = sample(.009, true, .025);
   assert.ok(dim[6]! < collide[6]! * .7);
@@ -221,6 +222,7 @@ test('a stationary field stays quiet when only the globe camera moves', () => {
   const frame = reading(1);
   scene.hear(frame, { ...look, globe: true, project: projectGlobe(0, 0) }, 0, .05);
   const m = scene.hear(frame, { ...look, globe: true, project: projectGlobe(.25, .2) }, .05, .05);
+  assert.equal(m.lead.level, 0);
   assert.equal(m.nature[5], 0);
   assert.equal(m.nature[6], 0);
 });

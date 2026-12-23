@@ -5,14 +5,14 @@ import { fromDocument } from '../config/persistence.ts';
 import { makeProject, type Project } from '../project/project.ts';
 import { Evolver, familyOf, type Guide, type NextStop } from '../evolve/evolve.ts';
 import { ride27 } from '../evolve/path27.js';
-import { appeal, breed, lively, nextStop, type Ask, type Newborn, strangeness } from './breeder.js';
+import { appeal, breed, distinctive, lively, nextStop, type Ask, type Newborn, strangeness } from './breeder.js';
 import { Creatures, type Scout } from './creatures.ts';
 import { loadGrower } from './grower.js';
 import { Judge, distance, familiarity, pull } from './judge.js';
 import { LENGTH, TRAITS, forecast, forecastProject, portrait } from './predictor.js';
 
 const genes = './genes.js', prints = './fingerprint.js', physics = './../evolve/motionWindow.js';
-const { conceive } = await import(genes);
+const { conceive, conceiveWild } = await import(genes);
 const { fingerprint, SETTINGS } = await import(prints);
 const { response } = await import(physics);
 const preset = (name: string): Project => makeProject(fromDocument(JSON.parse(
@@ -118,7 +118,7 @@ test('a wild one still moves and arrives, and is not ranked by taste', () => {
   const born = breed(ask({ wild: true }), new Judge(), grow, random(12), 300);
   assert.ok(born !== null);
   assert.equal(born.wild, true);
-  assert.ok(['leap', 'chimera', 'mosaic'].includes(born.how));
+  assert.ok(['leap', 'chimera', 'mosaic', 'split'].includes(born.how));
   assert.ok(lively(born.z, true));
   assert.ok(born.turn.share >= .8);
   assert.ok(pool.every((p) => distance(p.z, born.z) > .2));
@@ -127,6 +127,44 @@ test('a wild one still moves and arrives, and is not ranked by taste', () => {
   judge.saw(a);
   for (let i = 0; i < 5; i++) judge.learn(a, 1);
   assert.ok(strangeness(judge, far, [])! > strangeness(judge, a, [])!);
+});
+
+test('far wild broods seek a new pairing of visible traits, even when taste says no', () => {
+  const zero = Array<number>(LENGTH).fill(0), a = zero.slice(), b = zero.slice();
+  const strand = TRAITS.indexOf('strand'), herd = TRAITS.indexOf('herd');
+  a[strand] = b[herd] = 2;
+  a[herd] = b[strand] = -2;
+  const judge = new Judge();
+  judge.learn(a, -1);
+  judge.learn(b, 1);
+  assert.ok(judge.taste(a) < judge.taste(b));
+  assert.ok(strangeness(judge, a, [zero], [strand, herd])! > strangeness(judge, b, [zero], [strand, herd])!);
+  assert.ok(strangeness(judge, a, [zero], [herd, strand])! < strangeness(judge, b, [zero], [herd, strand])!);
+  assert.equal(strangeness(judge, a, [a], [strand, herd]), null);
+  const far = zero.map((_, i) => i < 20 ? 1.5 : 0), further = far.map(v => 1.5 * v);
+  assert.ok(distinctive(far, [zero], [zero]));
+  assert.ok(!distinctive(far, [zero], [far]));
+  // A completely different hidden gait with identical visible behavior fails.
+  assert.ok(!distinctive(far, [far.map((v, i) => i < 20 ? v : 3)], []));
+  judge.saw(zero);
+  assert.ok(strangeness(judge, further, [zero], [strand, herd])! > strangeness(judge, far, [zero], [strand, herd])!);
+});
+
+test('split offspring sense two scales while preserving the original wave outputs', () => {
+  const parent = pool[0]!, pick = () => parent, before = flat(parent.project);
+  const rng = random(1), wild = conceiveWild(pick, pick, rng, true);
+  assert.equal(wild.how, 'split');
+  const c = flat(wild.project);
+  assert.equal(c.rule.length, 80);
+  assert.ok(c.rule.every(Number.isFinite));
+  const ratios = [];
+  for (let i = 0; i < 80; i += 8) {
+    assert.deepEqual(c.rule.slice(i + 4, i + 8), before.rule.slice(i + 4, i + 8));
+    ratios.push(Math.hypot(...c.rule.slice(i, i + 4)) / Math.hypot(...before.rule.slice(i, i + 4)));
+  }
+  assert.ok(Math.min(...ratios) < .5 && Math.max(...ratios) > 2);
+  assert.equal(c.hazardRate, 0);
+  assert.equal(c.cohorts, 1);
 });
 
 test('without a simulator the next stop comes from the pool, never where we are', () => {

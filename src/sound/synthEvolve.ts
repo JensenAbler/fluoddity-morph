@@ -104,13 +104,14 @@ const brightness = [[200, 600, 0.3, 0.5], [600, 1500, 0.5, 0.7], [1500, 4000, 0.
 const textures = [[0, 0.02, 0, 2], [0.03, 0.08, 2, 8], [0.08, 0.15, 8, 20]] as const;
 // Still, breathing, tremolo and vibrato. Depth followed by rate in Hz.
 const modes = [[0, 0.05, 0.1, 0.3], [0.1, 0.25, 0.2, 0.8], [0.15, 0.35, 2, 6], [0.02, 0.08, 4, 8]] as const;
-const registers = [[40, 80], [80, 150], [150, 300], [300, 500]] as const;
+const registers = [[52, 85], [85, 120], [120, 169], [169, 265]] as const;
 type Shape = { path: typeof circle; root: number };
 type Colour = { cutoff: number; decay: number; air: number; spread: number };
 type Modulation = { rate: number; tremolo: number; vibrato: number };
 type Pattern = 'up' | 'down' | 'updown' | 'scatter';
 const patterns = ['up', 'down', 'updown', 'scatter'] as const;
 interface Arpeggio {
+  ceiling?: number;
   pattern: Pattern;
   octaves: number;
   /** Steps per four-beat measure at 120 BPM, and the sounding fraction of a step. */
@@ -238,7 +239,7 @@ export class SynthEvolve {
     };
   }
 
-  // Compress SynthEvolve's 40–500 Hz root range into the low register of
+  // Compress SynthEvolve's root range into the low register of
   // the hollow body. A 110 Hz root recovers its original 58 Hz resonance.
   get bodyHz(): number { return 58 * (this.root / 110) ** 0.32; }
 

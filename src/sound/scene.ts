@@ -184,7 +184,8 @@ export class Scene {
     // even during the short rest between audible particles.
     if (grain) {
       grain.level *= (.38 + .62 * nature[7]!) * (.4 + .6 * (look.glow ?? .45));
-      this.nextGrain = now + .23 + .35 * (1 - nature[7]!) + .16 * Math.abs(grain.pan);
+      grain.level *= .66;
+      this.nextGrain = now + .49 + .31 * (1 - nature[7]!) + .14 * Math.abs(grain.pan);
     }
     const synth = this.synth;
     synth.advance(dt, lively, spread, Math.min(1, fired / (total * Math.max(0.01, dt) * 2)));
@@ -270,10 +271,16 @@ export class Scene {
 
     this.watch(events, now, dt, speed, lively, spread);
 
+    const lead = synth.lead(lively, .75 * steering + .25 * sy, response);
+    // Leave register space for the upward bend. Let the last tone die
+    // away with motion and highlights, including its arpeggio.
+    lead.hz *= .79;
+    lead.arp.ceiling = 282;
+    lead.level *= Math.sqrt(nature[6]!);
     return {
       voices, waves, fresh, bands: out, modulation: synth.modulation.slice(), bodyHz: synth.bodyHz,
       ...this.scan(r, lively, dt),
-      lead: synth.lead(lively, 0.75 * steering + 0.25 * sy, response),
+      lead,
       nature, grain, events, motion: lively, cold,
     };
   }

@@ -166,8 +166,8 @@ export const DEFAULT_WEBCAM_SETTINGS: WebcamSettings = Object.freeze({
   facing: 'user',
   mirror: true,
   preview: true,
-  // On by default (Jensen, Nov 20 2026).
-  motionPlaysEvolve: true,
+  // Normal path playback continues even when the camera is switched on.
+  motionPlaysEvolve: false,
   motionSensitivity: 0.5,
 });
 

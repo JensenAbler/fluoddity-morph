@@ -14,8 +14,8 @@ const BROOD = 1000, FINALISTS = 8, WILD_FINALISTS = 16, APART = 0.35, TRIES = 5;
 const WHOLE = [1, 0.8];
 /** Six in ten lively children need a stand-in for the ride, and fewer than half of those arrive whole. */
 const DETOUR = 0.35;
-/** Stop looking once two have been grown, or after this long with one in hand. A leg lasts 25 seconds. */
-const ENOUGH = 2, PATIENCE = 9000, LIMIT = 15000;
+/** Stop looking once two have been grown, or after this long with one in hand. */
+const ENOUGH = 2, PATIENCE = 9000, LIMIT = 15000, FAR_LIMIT = 28000;
 
 /**
  * Outside these limits are the things he has called dead, dull or burnt out.
@@ -47,8 +47,16 @@ const NOVELTY = 0.8;
  * heavy-trailed, and Jensen said "a lot of this is feeling the same".
  */
 const ENOUGH_TASTE = 0.6;
-/** A wild one has to look at least this unlike each recent arrival to get full marks. */
-const STRANGE = 0.9;
+// Give each far brood a different direction. An unusual pairing, e.g. strong
+// strands with little collective heading, matters more than extreme speed.
+// Never reward being still, stopping, or burning out.
+const AXES = ['straight', 'herd', 'flow', 'grain', 'mass', 'strand', 'churn', 'roam', 'pulse', 'shift']
+  .map(name => TRAITS.indexOf(name));
+function direction(rng) {
+  const i = Math.floor(rng() * AXES.length);
+  const j = (i + 1 + Math.floor(rng() * (AXES.length - 1))) % AXES.length;
+  return [AXES[i], AXES[j]];
+}
 
 /** What the judge makes of a newborn right now: liked, and unlike what was on lately. Null: there is one like it already. */
 export function appeal(judge, z, library, mood) {
@@ -56,12 +64,27 @@ export function appeal(judge, z, library, mood) {
   return Math.min(ENOUGH_TASTE, judge.taste(z, mood)) + NOVELTY * (1 - judge.familiarity(z));
 }
 
-/** The same for a wild one. Strangeness leads, and taste can only hold it back. */
-export function strangeness(judge, z, library) {
-  for (const other of library) if (distance(z, other) < NEW) return null;
-  let near = STRANGE;
-  for (const other of judge.seen) near = Math.min(near, contrast(z, other));
-  return near + 0.3 * Math.min(0, judge.taste(z));
+/** Reward visible distance from both the whole library and recent arrivals.
+ * A far brood is free to go past the judge's tastes. Grow and rescore in
+ * exactly the same direction, since predictions are weakest outside the library. */
+export function strangeness(judge, z, library, aim = null) {
+  let archive = Infinity, recent = Infinity;
+  for (const other of library) {
+    if (distance(z, other) < NEW) return null;
+    archive = Math.min(archive, contrast(z, other));
+  }
+  for (const other of judge.seen) recent = Math.min(recent, contrast(z, other));
+  if (!library.length) archive = 0;
+  if (!judge.seen.length) recent = archive;
+  if (aim) return archive + .6 * recent + .19 * (z[aim[0]] - z[aim[1]]);
+  return .45 * archive + .8 * recent + .15 * Math.min(0, judge.taste(z));
+}
+
+// A forecast outside the library can still grow into something familiar.
+// Compare measured behavior, excluding the twelve hidden gait coordinates.
+// If none clears these distances, let the tour take an ordinary stop.
+export function distinctive(z, library, seen) {
+  return library.every(p => contrast(p, z) >= .40) && seen.every(p => contrast(p, z) >= .45);
 }
 
 function choose(items, weights, rng) {
@@ -97,7 +120,10 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
   if (!parents.length) return null;
   const weights = parents.map(p => Math.sqrt(p.likes) * pull(judge, p.z));
   const library = ask.pool.map(p => p.z), wild = !!ask.wild;
-  const score = z => wild ? strangeness(judge, z, library) : appeal(judge, z, library, mood);
+  // Risk still controls how often we go wild. Two out of three wild broods
+  // explore outside the familiar range, including the occasional miss.
+  const aim = wild && rng() < 2 / 3 ? direction(rng) : null;
+  const score = z => wild ? strangeness(judge, z, library, aim) : appeal(judge, z, library, mood);
   // A wild one can come from anything in the pool, liked or not, and gets its
   // body from any physics family: eight in ten creatures share just one.
   const anyone = ask.pool.filter(p => p.project.configs[0].rule.length === 80), any = list => list[Math.floor(rng() * list.length)];
@@ -107,7 +133,7 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
   const good = [];
   for (let n = 0; n < brood; n++) {
     let child;
-    if (wild) child = conceiveWild(pick, body, rng);
+    if (wild) child = conceiveWild(pick, body, rng, !!aim);
     else {
       const a = choose(parents, weights, rng), b = choose(parents, weights, rng);
       child = conceive(a.project, b.project, rng);
@@ -132,14 +158,18 @@ export function breed(ask, judge, grow, rng = Math.random, brood = BROOD) {
   let tried = 0;
   for (const x of finalists) {
     const spent = Date.now() - began;
-    if (grown.length === ENOUGH || spent > LIMIT || (grown.length && spent > PATIENCE)) break;
+    if (grown.length === ENOUGH || spent > (aim ? FAR_LIMIT : LIMIT) || (grown.length && spent > PATIENCE)) break;
     tried++;
-    const { good: smooth, turn } = foresee(trip(ask, x.project), WHOLE);
-    if (!smooth || !turn.share) continue;
+    // For a far brood, skip an expensive path rehearsal until growth has
+    // confirmed an outlier. Ordinary births still check the path first.
+    const route = aim ? null : foresee(trip(ask, x.project), WHOLE);
+    if (route && (!route.good || !route.turn.share)) continue;
     const traits = grow(x.c, { seed: 1 + Math.floor(rng() * 1e6) });
     if (!traits) continue;
     const z = portrait(traits, x.c), s = lively(z, wild) ? score(z) : null;
-    if (s !== null) grown.push({ ...x, turn, forecast: x.z, z, score: s });
+    if (s === null || (aim && !distinctive(z, library, judge.seen))) continue;
+    const { good: smooth, turn } = route ?? foresee(trip(ask, x.project), WHOLE);
+    if (smooth && turn.share) grown.push({ ...x, turn, forecast: x.z, z, score: s });
   }
   const x = grown.sort((x, y) => y.score - x.score)[0];
   return x ? { project: x.project, wild, how: x.how, amount: x.amount, parents: x.parents, z: x.z, forecast: x.forecast, turn: x.turn,

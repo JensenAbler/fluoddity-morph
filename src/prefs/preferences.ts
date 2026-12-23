@@ -382,8 +382,8 @@ export interface Preferences {
  *    several times faster on a Pixel 4a, so phones calibrated before them
  *    under-use the machine. Desktops were unaffected but recalibrate too.
  * 3: the first-visit device test was retired. Every visit now starts at the
- *    defaults (5x physics, the default world size). A record at 1 or 2 holds
- *    what that test picked, so `loadPreferences` puts those values back to
+ *    defaults. A record at 1 or 2 holds the values
+ *    that test picked, so `loadPreferences` puts those values back to
  *    the defaults once (see `undoFirstVisitTest`).
  */
 export const CALIBRATION_VERSION = 3;
@@ -396,7 +396,8 @@ export function isCalibrated(prefs: Preferences): boolean {
 /** `preferences.py:35-92`'s dataclass defaults, verbatim. */
 export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   brightness: 2.0,
-  physicsSteps: 5,
+  // Leave room for a held finger to raise the live speed to 5×.
+  physicsSteps: 1,
   tonemapSoftness: 2.5,
   motionBlurSamples: 1,
   // ON by default. The counter is how someone learns their machine has room to
@@ -631,8 +632,7 @@ export function loadPreferences(
  * Put back what the retired first-visit device test chose, once.
  *
  * That test wrote `physicsSteps` and `worldSize`, turned bloom off below
- * `BLOOM_MIN_WORLD_SIZE`, and stamped `calibrationVersion` 1 or 2. Without this,
- * a device it slowed to 1x would stay at 1x forever.
+ * `BLOOM_MIN_WORLD_SIZE`, and stamped `calibrationVersion` 1 or 2.
  *
  * WHAT IT CAN TELL APART. The physics rate was tuned to any value, so it is
  * always reset. The world size is reset only when it is one of the ladder's

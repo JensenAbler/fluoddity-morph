@@ -7,7 +7,7 @@ export interface Newborn {
   readonly project: Project;
   /** Bred for strangeness instead of taste. */
   readonly wild?: boolean;
-  readonly how: 'mutation' | 'cross' | 'blend' | 'transplant' | 'leap' | 'chimera' | 'mosaic';
+  readonly how: 'mutation' | 'cross' | 'blend' | 'transplant' | 'leap' | 'chimera' | 'mosaic' | 'split';
   readonly amount: number;
   readonly parents: readonly string[];
   /** Its portrait as grown, and as the predictor expected it. */
@@ -64,8 +64,9 @@ export interface Stop {
   readonly passedOver: readonly string[];
 }
 export type Grow = (config: object, options?: { seed?: number; limit?: number; ticks?: number }) => number[] | null;
-/** How unlike the recent arrivals a creature looks, held back only by taste it would clearly fail. Null: there is one like it already. */
-export function strangeness(judge: Judge, z: Portrait, library: readonly Portrait[]): number | null;
+/** Distance from the library and recent arrivals, optionally emphasizing two opposing traits. */
+export function strangeness(judge: Judge, z: Portrait, library: readonly Portrait[], aim?: readonly [number, number] | null): number | null;
+export function distinctive(z: Portrait, library: readonly Portrait[], seen: readonly Portrait[]): boolean;
 export function lively(z: Portrait, wild?: boolean): boolean;
 export function appeal(judge: Judge, z: Portrait, library: readonly Portrait[], mood?: readonly number[]): number | null;
 export function breed(ask: Ask, judge: Judge, grow: Grow, rng?: () => number, brood?: number): Newborn | null;
