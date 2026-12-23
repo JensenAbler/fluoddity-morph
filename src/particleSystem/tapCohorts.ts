@@ -9,10 +9,30 @@ export const TAP_BATCH = 8;
 export interface TapSeed { readonly x: number; readonly y: number; readonly id: number }
 
 export class TapCohorts {
-  private serial = Math.floor(Math.random() * TAP_DIRECTIONS);
+  private readonly remaining: number[] = [];
+  private previous = -1;
+  private readonly random: () => number;
   private readonly pending: TapSeed[] = [];
   private travel = 0;
   private last = -1;
+
+  constructor(random: () => number = Math.random) {
+    this.random = random;
+  }
+
+  // Draw each direction once per round. The next round starts with
+  // a fresh choice even when the same spot is tapped across a reset.
+  private nextDirection(): number {
+    if (!this.remaining.length) {
+      for (let i = 0; i < TAP_DIRECTIONS; i++) this.remaining.push(i);
+    }
+    const n = this.remaining.length;
+    const avoid = n === TAP_DIRECTIONS && this.previous >= 0;
+    let index = Math.floor(this.random() * (avoid ? n - 1 : n));
+    if (avoid && index >= this.previous) index++;
+    this.previous = this.remaining.splice(index, 1)[0]!;
+    return this.previous;
+  }
 
   get active(): boolean { return this.last >= 0; }
 
@@ -22,8 +42,7 @@ export class TapCohorts {
 
   tap(x: number, y: number): void {
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
-    const id = this.serial;
-    this.serial = (id + 1) % TAP_DIRECTIONS;
+    const id = this.nextDirection();
     if (this.pending.length === TAP_BATCH) this.pending.shift();
     this.pending.push({ x, y, id });
   }

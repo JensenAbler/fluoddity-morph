@@ -353,13 +353,18 @@ test('physical fronts share visible coordinates, age and strength and exclude vi
   assert.deepEqual(data.slice(36, 48), new Float32Array(12));
 });
 
-test('the gust stops at the last corner even while its glow is still fading', () => {
+test('the gust ends locally on both square and tall windows while its glow travels on', () => {
   const waves = new TapRipples();
   const data = new Float32Array(48);
   waves.tap(.5, .5, true);
-  waves.advance(.7);
+  waves.advance(.24);
+  assert.equal(waves.packGusts(data, 100, 100), true);
+  assert.ok(data[38]! > .35, 'the back of the crest still overlaps the gust');
+  waves.advance(.06);
   assert.equal(waves.packGusts(data, 100, 100), false);
-  assert.equal(waves.packGusts(data, 100, 400), true);
+  assert.equal(waves.packGusts(data, 100, 400), false);
+  waves.pack(data);
+  assert.ok(data[38]! > .43 && data[39]! > 0);
   waves.tap(0, 0, true);
   assert.equal(waves.packGusts(data, 100, 100), true);
   assert.deepEqual([...data.slice(36, 40)], [0, 1, 0, 1]);

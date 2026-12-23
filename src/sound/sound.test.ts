@@ -390,12 +390,13 @@ test('the audio output plays distinct gated octaves on both axes, without waitin
     for (const [step, multiple] of [1, 2, 4, 2].entries()) {
       const hz = root * multiple;
       const amplitude = tone(step, hz, 2400, 4800);
-      // At rest the synth uses 22% gain. Preserve the old gated
-      // octave threshold relative to that gain and test the quieter ceiling.
-      assert.ok(amplitude > .03 * .22 && amplitude < .03, `ear ${ear}, step ${step}, ${hz} Hz = ${amplitude}`);
+      // Keep the quiet arpeggio distinct from its root and check both
+      // the level during the note and the space between notes.
+      assert.ok(amplitude > .0025 && amplitude < .016, `ear ${ear}, step ${step}, ${hz} Hz = ${amplitude}`);
       if (multiple > 1) {
         assert.ok(tone(step, hz, 10080, 1920) < .45 * amplitude);
-        assert.ok(tone(step, root, 2400, 4800) > .03 * .22);
+        const base = tone(step, root, 2400, 4800);
+        assert.ok(base > .003 && amplitude > .45 * base);
       }
     }
   }
@@ -426,7 +427,7 @@ test('the synth is audible, bounded, and has no whistle in it', async () => {
     const x = await play(() => reading(signal), 7, 4);
     let power = 0, peak = 0;
     for (const v of x) { assert.ok(Number.isFinite(v)); power += v * v / x.length; peak = Math.max(peak, Math.abs(v)); }
-    assert.ok(Math.sqrt(power) > 0.004, `hue ${signal}: rms ${Math.sqrt(power)}`);
+    assert.ok(Math.sqrt(power) > .0025 && Math.sqrt(power) < .012, `hue ${signal}: rms ${Math.sqrt(power)}`);
     assert.ok(peak <= 0.81, `hue ${signal}: peak ${peak}`);
     const worst = whistle(x);
     assert.ok(worst < 2.5, `hue ${signal}: a tone stands ${worst.toFixed(1)}x above its neighbours`);

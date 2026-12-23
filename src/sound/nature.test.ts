@@ -33,11 +33,15 @@ async function render(rate: number, loaded = true) {
 
   // Silent neural and lead voices isolate each material at the final output.
   // A null control simulates lost readings. Undefined is an older sender.
-  const play = (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110) => {
+  const play = (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110,
+    fieldLevel = 1, shape = 0) => {
     lead.hz = hz;
     if (tone) {
-      lead.level = 1;
-      for (let i = 0; i < wave.length; i++) wave[i] = Math.cos(2 * Math.PI * i / 256);
+      lead.level = fieldLevel;
+      for (let i = 0; i < wave.length; i++) {
+        const phase = 2 * Math.PI * i / 256;
+        wave[i] = shape ? .4 * Math.cos(2 * phase) + .6 * Math.sin(5 * phase) : Math.cos(phase);
+      }
     }
     const blocks = Math.ceil(rate * seconds / 128);
     let l = 0, r = 0, diff = 0, prev = 0, peak = 0, samples = 0;
@@ -83,13 +87,13 @@ test('each material reaches the stereo output and the cascade subsides without r
   assert.ok(play(4, null).rms < cascade.rms * .03, 'stale readings must not keep triggering sounds');
 });
 
-test('visible motion controls the whole mix even after the leveller settles', async () => {
+test('visible motion controls the unheld mix even after the leveller settles', async () => {
   const play = await render(48000);
   const controls = new Float32Array([0, 0, .64, 0, 0, 0, 1]);
   const moving = play(3, controls, true).rms;
   controls[6] = 0;
   const still = play(4, controls).rms;
-  assert.ok(moving > .008 && moving < .03 && still > 0 && still < moving * .14);
+  assert.ok(moving > .003 && moving < .012 && still > 0 && still < moving * .14);
   controls[6] = .5;
   // Match the phase of the sample and the leveller across motion levels.
   const medium = (await render(48000))(3, controls, true).rms;
@@ -121,7 +125,7 @@ test('holding keeps a high note across root changes and glides to the new root o
   assert.ok(Math.abs(play(1, c, true, 1, 0, 180).hz - 270) < .1);
   const low = play(2, c, true, 1, 1, 65);
   assert.ok(Math.abs(low.hz - 270) < .1);
-  assert.ok(low.rms < .005, 'the ascent cannot sustain itself in a quiet scene');
+  assert.ok(low.rms > .055 && low.rms < .085, 'the held tone stays present in a quiet scene');
   const half = play(1, c, true, .5, .5, 65);
   assert.ok(Math.abs(half.hz - Math.sqrt(65 * 270)) < .1);
   const released = play(1, c, true, 0, 0, 65);
@@ -189,5 +193,37 @@ test('the same field gives SynthEvolve much more room on a hold than at rest', a
   const active = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const idle = (await render(48000))(2.6, active, true).rms;
   const held = (await render(48000))(2.6, active, true, 1).rms;
-  assert.ok(idle > .005 && held > 3 * idle, [idle, held].join());
+  assert.ok(idle > .002 && idle < .016 && held > 5 * idle, [idle, held].join());
+});
+
+test('a hold sustains the same level through dark scenes, shape changes and the Shepard rise', async () => {
+  const play = await render(48000);
+  const dark = new Float32Array(8);
+  const bright = new Float32Array([1, 1, 1, 1, 0, 1, 1, 1]);
+  assert.ok(play(.5, dark, true, 0, 0, 110, 0).rms < .001);
+  const levels = [
+    play(.5, dark, true, .01, 0, 85, 0).rms,
+    play(.8, bright, true, .5, 0, 130).rms,
+    play(1, dark, true, 1, 0, 130, 0, 1).rms,
+    play(1, bright, true, 1, 1, 160).rms,
+    play(1, dark, true, 1, 1, 95, 0, 1).rms,
+  ];
+  for (const rms of levels) assert.ok(rms > .059 && rms < .081, levels.join());
+  const releasing = play(.26, dark, true, .95, .95, 95, 0, 1).rms;
+  assert.ok(releasing > .01 && releasing < .05);
+  assert.ok(play(2, dark, true, 0, 0, 95, 0).rms < .001);
+});
+
+test('muting silences the held synth even if the field keeps sending controls', async () => {
+  const play = await render(44100, false);
+  const dark = new Float32Array(8);
+  assert.ok(play(.65, dark, true, .3, 0, 85, 0).rms > .05);
+  play.send({ on: false });
+  assert.ok(play(.8, dark, true, .5, 0, 85, 0).rms < .001);
+});
+
+test('a held note fades if the simulation stops sending readings', async () => {
+  const play = await render(48000);
+  assert.ok(play(.75, new Float32Array(8), true, 1, 1).rms > .055);
+  assert.ok(play(2.4, null).rms < .001);
 });

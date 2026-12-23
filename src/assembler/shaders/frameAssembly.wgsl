@@ -19,6 +19,7 @@
 // other two would be legal either way; using one form throughout means nobody
 // has to work out which is which, and no mips exist so level 0 is identical.
 #include "common.wgsl"
+#include "gust.wgsl"
 #include "torus.wgsl"
 #include "fullscreenQuad.wgsl"
 
@@ -166,7 +167,7 @@ fn ripple_at(p: vec2f, radius: f32, strength: f32) -> vec3f {
     let shift = 0.031 * (front - 0.36 * wake + 0.13 * echo) * normal
               + 0.006 * (wake - 0.5 * front) * tangent;
     let light = 3.4 * front * front + 0.26 * wake + 0.95 * echo * echo;
-    return vec3f(shift, light) * strength;
+    return vec3f(shift * gust_envelope(r), light) * strength;
 }
 
 @fragment

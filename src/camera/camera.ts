@@ -725,7 +725,7 @@ export class Camera {
     // ticks carry momentum farther, so ease the impulse during fast forward.
     const gain = gust ? Math.min(.004, .0036 * 60 * frameDt /
       (Math.max(1, sqrtWorldSize) * Math.sqrt(Math.max(1, steps)))) : 0;
-    data.set([seeds.length, Number(depth), Math.min(.13, .20 * Math.min(w, h) / Math.sqrt(w * h)), gain]);
+    data.set([seeds.length, Number(depth), Math.min(.156, .24 * Math.min(w, h) / Math.sqrt(w * h)), gain]);
     seeds.forEach(({ x, y, id }, i) => data.set([2 * x - 1, 1 - 2 * y, id], 4 + 4 * i));
     this.device.queue.writeBuffer(this.tapUniforms, 0, data);
     const groups: GPUBindingResource[][] = [

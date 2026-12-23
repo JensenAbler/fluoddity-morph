@@ -1,10 +1,10 @@
 # Sound and touch
 
-Tap during immersive playback or on a curved surface. A bright wave sends a gust through the moving particles for up to 1.85 seconds. The wave travels beyond the local mutation circle. Its impulse follows the surface and preserves existing momentum. Paused frames and flat editing retain the visual wave alone.
+Tap during immersive playback or on a curved surface. A gust moves the particles near your finger and tapers off just beyond twice the mutation radius on a typical screen. Its impulse follows the surface and preserves existing momentum. The light continues across the scene for up to 1.85 seconds. Paused frames and flat editing retain the visual wave alone.
 
-Particles near the center gain the most mutation. The amount tapers to zero at the rim. A second hit takes the same variation further with diminishing returns. Each particle keeps its own original cohort as a parent. A stationary creature can keep its mutations indefinitely. Progress through a crossing gradually blends them back into the new creature during the second half of the change. A late hit can carry over into the following creature.
+The inner 36% of the mutation radius receives full strength. The effect then tapers smoothly to zero at the rim. Taps draw from 32 variations in random order without repeats until the set is exhausted. Consecutive taps always differ. A repeated hit carries the accumulated strength into the new variation and increases it with diminishing returns. Each particle keeps its own original cohort as a parent. A stationary creature can keep its mutations indefinitely. Progress through a crossing gradually blends them back into the new creature during the second half of the change. A late hit can carry over into the following creature.
 
-With sound enabled, a tap plays a short stereo excerpt near the point of contact. Water and rolling marbles are the most common sounds. The autonomous sounds stay faint. SynthEvolve plays at 22% of its previous gain at rest and opens up with a hold. Motion, interaction and bright spots still control the underlying mix.
+With sound enabled, a tap plays a short stereo excerpt near the point of contact. Water and rolling marbles are the most common sounds. The autonomous sounds stay faint. Motion, interactions and bright spots shape the quiet background mix. During a hold, SynthEvolve rises quickly to a steady foreground level, even as the pitch climbs or the scene goes dark. Releasing fades it back into the background.
 
 Hold still for a quarter of a second. Over the next 2.4 seconds the simulation ramps toward 12×. SynthEvolve holds its high note, then a rising Shepard tone fades in. Longer holds keep shortening path transitions toward a 1.5-second minimum while the display keeps up.
 

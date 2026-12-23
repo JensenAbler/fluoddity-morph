@@ -1,3 +1,5 @@
+#include "gust.wgsl"
+
 // A tap seeds a local group once. Its travelling front can reach other
 // particles later, including both sides of a translucent surface.
 struct TapBatch {
@@ -71,7 +73,7 @@ fn gust_impulse(e: Entity, center: vec2f) -> vec2f {
         // following glints do not drag particles back toward the finger.
         let width = 0.078 + 0.012 * wave.z;
         let crest = 1.0 - smoothstep(0.0, width, abs(r - wave.z));
-        g += d * (crest * wave.w / max(0.056, r));
+        g += d * (crest * wave.w * gust_envelope(r) / max(0.056, r));
     }
     if (dot(g, g) < 1e-12) { return vec2f(0.0); }
     let impulse = gust_direction(e, center, g);
@@ -97,13 +99,13 @@ fn tap_cohorts(@builtin(global_invocation_id) gid: vec3u) {
             recipients[id].pos_vel = vec4f(e_pos(e), e_vel(e) + kick);
         }
     }
-    // Only the local disk seeds mutations. Repeated hits strengthen the
-    // direction the member already carries, even within one display frame.
+    // Apply taps in order so simultaneous hits stack their strength
+    // and the last local hit supplies the new variation.
     var tag = e_col_params(e).y;
     for (var i = 0; i < i32(batch.settings.x); i++) {
         let tap = batch.taps[i];
         let d = aspect_correct_uv(0.5 * (center - tap.xy), u.canvas_res.zw);
-        let weight = 1.0 - smoothstep(0.0, batch.settings.z, length(d));
+        let weight = 1.0 - smoothstep(0.36 * batch.settings.z, batch.settings.z, length(d));
         tag = stack_tap(tag, u.sprite.w, tap.z, weight);
     }
     if (tag != e_col_params(e).y) { recipients[id].misc.w = tag; }

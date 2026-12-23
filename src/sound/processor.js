@@ -30,6 +30,7 @@ const BANDS = 9;
 const METER = 0.15;
 const BACKGROUND = METER * .18;
 const DETAILS = .045;
+const HELD_RMS = .070;
 const BODY_MODES = [1, 1.605, 2.158, 2.712, 3.502];
 const TAU = 2 * Math.PI;
 
@@ -573,6 +574,8 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadL = new Filter(); this.leadR = new Filter();
     this.arp = new Arpeggio();
     this.hold = 0; this.shepard = new Shepard();
+    this.pressed = false; this.heldMix = 0;
+    this.synthPower = .5; this.heldGain = HELD_RMS / Math.sqrt(this.synthPower);
     this.grainPhase = 0; this.grainAge = 1; this.grainStep = 0;
     this.grainL = 0; this.grainR = 0; this.rising = false;
     this.swell = 0; this.impulse = 0;
@@ -597,7 +600,7 @@ class Soundscape extends AudioWorkletProcessor {
     }
     if (m.on !== undefined) {
       this.on = m.on ? 1 : 0;
-      if (!this.on) this.taps.mute();
+      if (!this.on) { this.taps.mute(); this.pressed = false; }
       return;
     }
     if (m.tap !== undefined) {
@@ -620,6 +623,9 @@ class Soundscape extends AudioWorkletProcessor {
       const top = Math.min(465, Math.max(165, lead.hz * 1.5));
       this.leadTo = Math.max(this.leadTo, lead.hz * (top / lead.hz) ** hold);
     }
+    // The speed and pitch glide after release. Begin returning the volume
+    // as soon as the gesture falls, including after a partial hold.
+    this.pressed = !!this.on && hold > 0 && (hold > this.hold || hold === 1 || (hold === this.hold && this.pressed));
     this.hold = hold;
     this.shepard.target = Math.max(0, Math.min(hold, m.ascent ?? 0));
     // Lift the octave run too. Keep its fifth harmonic below 2.6 kHz.
@@ -709,12 +715,19 @@ class Soundscape extends AudioWorkletProcessor {
     this.leadL.set(cutoff, 1); this.leadR.set(cutoff, 1);
     const pulse = sine(this.modPhase);
     const step = this.leadHz * (1 + this.mod[2] * pulse) / sampleRate;
-    // Follow the actual dry mix from the previous blocks, excluding the
-    // lead and its reverb. A strong neural response alone cannot sustain a
-    // loud solo over a near-silent scene.
+    // At rest, keep the melody behind the field and let it fade with it.
     const support = Math.max(0, Math.min(1, (Math.sqrt(this.accompaniment) - .00065) / .00835));
-    const gain = heard * this.leadLevel * .106 * (.22 + .78 * this.hold) * support * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
+    const gain = heard * this.leadLevel * .012 * support * (1 + this.mod[1] * 2 * pulse) * (1 + 0.24 * this.swell);
     const gainStep = (gain - this.leadGain) * (1 - Math.exp(-dt / 0.055)) / N;
+    // A press opens a separate path for the same notes. Level their combined
+    // stereo energy, including arpeggios and the Shepard rise, independent of
+    // how bright or busy the field is. Never amplify a null or very weak wave.
+    const pressed = heard && this.on && this.pressed;
+    const tau = pressed ? .055 : !this.on ? .032 : heard ? .26 : .09;
+    const mixStep = (Number(pressed) - this.heldMix) * (1 - Math.exp(-dt / tau)) / N;
+    const level = HELD_RMS / Math.sqrt(Math.max(.12, this.synthPower));
+    const levelStep = (level - this.heldGain) * (1 - Math.exp(-dt / .018)) / N;
+    let synthPower = 0;
     const climbing = this.shepard.tune(dt, this.leadHz, heard);
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
@@ -803,25 +816,23 @@ class Soundscape extends AudioWorkletProcessor {
       this.leadL.run(waveAt(old, next, fade, this.leadPhase, 0));
       this.leadR.run(waveAt(old, next, fade, this.leadPhase, WAVE));
       this.leadGain += gainStep;
-      const x = this.leadL.low * this.leadGain, y = this.leadR.low * this.leadGain;
-
-      // Keep the balance on both dry sound and reverb sends.
-      l = l * BACKGROUND + x; r = r * BACKGROUND + y;
-      kl *= BACKGROUND; kr *= BACKGROUND;
-      sl = sl * BACKGROUND + x * 0.14; sr = sr * BACKGROUND + y * 0.14;
-
-      // The rise follows the same quiet-scene gate. Keep it out of the
-      // accompaniment meter so the synth cannot sustain itself.
+      let synthL = this.leadL.low, synthR = this.leadR.low;
       if (climbing) {
-        const lift = this.shepard.run() * this.leadGain;
-        l += lift; r += lift; sl += lift * .18; sr += lift * .18;
+        const rise = this.shepard.run();
+        synthL += rise; synthR += rise;
       }
       if (gate > 0) {
-        const level = gate * this.leadGain * .88;
-        const ax = waveAt(old, next, fade, arp.phase, 0) * level;
-        const ay = waveAt(old, next, fade, arp.phase, WAVE) * level;
-        l += ax; r += ay; sl += ax * .23; sr += ay * .23;
+        synthL += waveAt(old, next, fade, arp.phase, 0) * gate * .88;
+        synthR += waveAt(old, next, fade, arp.phase, WAVE) * gate * .88;
       }
+      synthPower += synthL * synthL + synthR * synthR;
+      this.heldMix += mixStep;
+      this.heldGain += levelStep;
+      const ambient = this.leadGain * (1 - this.heldMix);
+      const x = synthL * ambient, y = synthR * ambient;
+      l = l * BACKGROUND + x; r = r * BACKGROUND + y;
+      kl *= BACKGROUND; kr *= BACKGROUND;
+      sl = sl * BACKGROUND + x * .16; sr = sr * BACKGROUND + y * .16;
 
       if (this.grainAge < .22) {
         const t = this.grainAge, bend = Math.exp(-t * 42);
@@ -858,6 +869,10 @@ class Soundscape extends AudioWorkletProcessor {
       this.open += (this.on - this.open) * (this.on ? 1 / (0.9 * sampleRate) : 1 / (0.18 * sampleRate));
       this.motionGain += motionStep;
       const g = this.lift * this.open * this.motionGain; l *= g; r *= g;
+      // Bypass the field's motion fader and slow leveller for held notes
+      // alone. Both gestures still pass through the shared stereo limiter.
+      const held = this.heldMix * this.heldGain;
+      l += synthL * held; r += synthR * held;
       // Touch feedback doesn't need a fresh reading, an active creature, or
       // the long opening fade. It still shares the stereo peak limiter.
       if (tapped) { taps.run(); l += taps.l; r += taps.r; }
@@ -866,6 +881,7 @@ class Soundscape extends AudioWorkletProcessor {
       l *= this.squeeze; r *= this.squeeze;
       L[n] = l; R[n] = r;
     }
+    this.synthPower += (synthPower / (2 * N) - this.synthPower) * (1 - Math.exp(-dt / .05));
     const energy = power / (2 * N);
     this.accompaniment += (energy - this.accompaniment) *
       (1 - Math.exp(-dt / (energy > this.accompaniment ? .10 : .20)));

@@ -86,14 +86,14 @@ export class TapRipples {
   }
 
   /** Both uniform layouts reserve floats 36..47 for three xy/radius/gain
-   * records. Skip the simulation pass once the front has left the viewport.
+   * records. Skip the simulation pass once the crest clears the local disk.
    * The glow and echo can continue in the assembler. */
   packGusts(f32: Float32Array, width: number, height: number): boolean {
     f32.fill(0, 36, 48);
-    return width > 0 && height > 0 && this.writeWaves(f32, width, height);
+    return width > 0 && height > 0 && this.writeWaves(f32, true);
   }
 
-  private writeWaves(f32: Float32Array, width = 0, height = 0): boolean {
+  private writeWaves(f32: Float32Array, gustOnly = false): boolean {
     let k = 36;
     for (const { x, y, age, physical } of this.waves) {
       const t = age / RIPPLE_SECONDS;
@@ -101,11 +101,8 @@ export class TapRipples {
       // through the tail. The front never stalls or reverses direction.
       const radius = 1.65 * t * (2 - 1.39 * t + .39 * t * t);
       const gain = (1 - t * t * (3 - 2 * t)) / (1 + .65 * t);
-      if (width > 0) {
-        if (!physical || gain < .02) continue;
-        const far = Math.hypot(Math.max(x, 1 - x) * width, Math.max(y, 1 - y) * height);
-        if (radius - (.078 + .012 * radius) > far / Math.sqrt(width * height)) continue;
-      }
+      // The trailing edge of the crest leaves the force disk in gust.wgsl.
+      if (gustOnly && (!physical || radius - (.078 + .012 * radius) >= .35)) continue;
       f32[k] = x;
       f32[k + 1] = y;
       f32[k + 2] = radius;

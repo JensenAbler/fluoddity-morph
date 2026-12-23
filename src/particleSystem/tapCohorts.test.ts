@@ -62,3 +62,25 @@ test('the batch bounds pending input, never the number of active particles or th
   assert.equal(taps.advance(0), null);
   assert.deepEqual(taps.pack([c]), packConfigs([c]));
 });
+
+test('each tap draws a new direction, including the first tap of a fresh round', () => {
+  let draws = 0;
+  // Always draw the last entry on the first round, then try to repeat zero.
+  const taps = new TapCohorts(() => draws++ < TAP_DIRECTIONS ? .999 : 0);
+  let previous = -1;
+  for (let round = 0; round < 3; round++) {
+    const seen = new Set<number>();
+    for (let i = 0; i < TAP_DIRECTIONS; i += TAP_BATCH) {
+      for (let j = 0; j < TAP_BATCH; j++) taps.tap(.5, .5);
+      for (const { id } of taps.advance(0)!.seeds) {
+        assert.ok(id >= 0 && id < TAP_DIRECTIONS);
+        assert.notEqual(id, previous);
+        if (!round) assert.equal(id, TAP_DIRECTIONS - 1 - seen.size);
+        seen.add(id);
+        previous = id;
+      }
+    }
+    assert.equal(seen.size, TAP_DIRECTIONS);
+    taps.clear();
+  }
+});
