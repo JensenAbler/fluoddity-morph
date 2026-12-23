@@ -31,6 +31,9 @@ const IDLE_MS = 2500;
 
 const STYLE = `
 body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]) { display: none !important; }
+/* In flat mode the backdrop receives the touch. Keep the gesture here
+   even when the finger moves. Normal panel scrolling resumes on exit. */
+body.${CLASS} { touch-action: none; }
 body.${CLASS} > canvas:not([data-sphere]) { pointer-events: none !important; }
 [data-immersive-exit] {
   position: fixed; z-index: 1000; display: none;

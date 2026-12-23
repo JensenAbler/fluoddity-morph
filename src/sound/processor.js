@@ -575,6 +575,7 @@ class Soundscape extends AudioWorkletProcessor {
     this.arp = new Arpeggio();
     this.hold = 0; this.shepard = new Shepard();
     this.pressed = false; this.heldMix = 0;
+    this.root = 0; this.gestureAge = Infinity;
     this.synthPower = .5; this.heldGain = HELD_RMS / Math.sqrt(this.synthPower);
     this.grainPhase = 0; this.grainAge = 1; this.grainStep = 0;
     this.grainL = 0; this.grainR = 0; this.rising = false;
@@ -593,6 +594,27 @@ class Soundscape extends AudioWorkletProcessor {
     this.port.onmessage = (e) => this.take(e.data);
   }
 
+  // Only the fast gesture channel controls the envelope. Later scene packets
+  // may retune the root or reshape the wave but cannot end a live press.
+  tuneHold(hold) {
+    const root = this.root;
+    if (!hold) this.leadTo = root;
+    else if (hold < this.hold && this.leadTo > 0) {
+      this.leadTo *= (root / this.leadTo) ** (1 - hold / this.hold);
+    } else if (this.pressed || !this.leadTo && root > 0) {
+      const top = Math.min(465, Math.max(165, root * 1.5));
+      this.leadTo = Math.max(this.leadTo, root * (top / root) ** hold);
+    }
+    this.hold = hold;
+    this.arp.ceiling = Math.min(500, (this.arp.control?.ceiling ?? 440) * 1.5 ** hold);
+  }
+
+  endHold() {
+    this.pressed = false;
+    this.shepard.target = 0;
+    this.tuneHold(0);
+  }
+
   take(m) {
     if (m.slot !== undefined) {
       this.materials.bank[m.slot] = m;
@@ -600,7 +622,21 @@ class Soundscape extends AudioWorkletProcessor {
     }
     if (m.on !== undefined) {
       this.on = m.on ? 1 : 0;
-      if (!this.on) { this.taps.mute(); this.pressed = false; }
+      if (!this.on) { this.taps.mute(); this.endHold(); }
+      return;
+    }
+    if (m.held !== undefined && !m.lead) {
+      if (!this.on) return;
+      this.gestureAge = 0;
+      this.pressed = m.held;
+      // A first press can precede even the first probe. Begin on a simple
+      // root and crossfade into the live waveform as soon as it arrives.
+      if (!this.root && this.pressed) {
+        this.root = this.leadHz = 110;
+        for (let i = 0; i < 2 * WAVE; i++) this.leadNew[i] = sine(i / WAVE);
+      }
+      this.tuneHold(Math.max(0, Math.min(1, m.hold)));
+      this.shepard.target = Math.max(0, Math.min(this.hold, m.ascent ?? 0));
       return;
     }
     if (m.tap !== undefined) {
@@ -612,27 +648,11 @@ class Soundscape extends AudioWorkletProcessor {
     this.materials.target = m.nature ?? null;
     const lead = m.lead;
     if (!this.leadHz) this.leadHz = lead.hz;
-    // Keep the high-water mark through retuning and arrivals. A low
-    // root can rise farther than a fifth. On release, ease the remaining
-    // interval back to the evolving root, including after a partial lift.
-    const hold = Math.max(0, Math.min(1, m.hold ?? 0));
-    if (!hold) this.leadTo = lead.hz;
-    else if (hold < this.hold) {
-      this.leadTo *= (lead.hz / this.leadTo) ** (1 - hold / this.hold);
-    } else {
-      const top = Math.min(465, Math.max(165, lead.hz * 1.5));
-      this.leadTo = Math.max(this.leadTo, lead.hz * (top / lead.hz) ** hold);
-    }
-    // The speed and pitch glide after release. Begin returning the volume
-    // as soon as the gesture falls, including after a partial hold.
-    this.pressed = !!this.on && hold > 0 && (hold > this.hold || hold === 1 || (hold === this.hold && this.pressed));
-    this.hold = hold;
-    this.shepard.target = Math.max(0, Math.min(hold, m.ascent ?? 0));
-    // Lift the octave run too. Keep its fifth harmonic below 2.6 kHz.
-    this.arp.ceiling = Math.min(500, (lead.arp?.ceiling ?? 440) * 1.5 ** hold);
+    this.root = lead.hz;
     this.cutoffTo = lead.cutoff;
     this.leadLevel = lead.level;
     this.arp.control = lead.arp;
+    this.tuneHold(this.hold);
     if (m.grain && this.grainAge >= .22) {
       // The original glass grain and bent chirp, at most one at a time.
       const g = m.grain, pan = (.9 * g.pan + 1) * Math.PI / 4;
@@ -676,7 +696,10 @@ class Soundscape extends AudioWorkletProcessor {
 
   process(_, outputs) {
     const out = outputs[0]; const L = out[0]; const R = out[1] ?? out[0]; const N = L.length; const dt = N / sampleRate;
-    // The page stopped sending (a hidden tab, a long stall): let everything ebb.
+    // Let a stale field fade independently of the input heartbeat.
+    this.gestureAge += dt;
+    const freshGesture = this.gestureAge <= .9;
+    if (!freshGesture && (this.pressed || this.hold)) this.endHold();
     this.age += dt;
     const heard = this.age > 0.6 ? 0 : 1;
     const ease = 1 - Math.exp(-dt / 0.06); const slow = 1 - Math.exp(-dt / 0.3);
@@ -722,13 +745,13 @@ class Soundscape extends AudioWorkletProcessor {
     // A press opens a separate path for the same notes. Level their combined
     // stereo energy, including arpeggios and the Shepard rise, independent of
     // how bright or busy the field is. Never amplify a null or very weak wave.
-    const pressed = heard && this.on && this.pressed;
-    const tau = pressed ? .055 : !this.on ? .032 : heard ? .26 : .09;
+    const pressed = this.on && this.pressed;
+    const tau = pressed ? .055 : !this.on ? .032 : freshGesture ? .26 : .09;
     const mixStep = (Number(pressed) - this.heldMix) * (1 - Math.exp(-dt / tau)) / N;
     const level = HELD_RMS / Math.sqrt(Math.max(.12, this.synthPower));
     const levelStep = (level - this.heldGain) * (1 - Math.exp(-dt / .018)) / N;
     let synthPower = 0;
-    const climbing = this.shepard.tune(dt, this.leadHz, heard);
+    const climbing = this.shepard.tune(dt, this.leadHz, freshGesture && this.on);
     this.room.gain = 0.80 + 0.11 * this.cold; this.room.damp = 0.42 - 0.12 * this.cold;
     const room = this.room;
     const materials = this.materials;

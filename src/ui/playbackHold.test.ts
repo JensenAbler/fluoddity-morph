@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PlaybackHold } from './playbackHold.ts';
+import { PlaybackHold, bindPlaybackHold } from './playbackHold.ts';
 import { Evolver } from '../evolve/evolve.ts';
 import { Core } from '../evolve/core.ts';
 
@@ -140,4 +140,82 @@ test('holding accelerates a core stay without speeding up gathering or the relea
   assert.equal(core.phase, 'stay');
   core.step(.1, 5, view, 8, null, 5);
   assert.equal(core.clock, .5);
+});
+
+test('drift across density changes keeps the original hold and pitch until lift', () => {
+  const events: string[] = [];
+  const h = new PlaybackHold(reason => events.push(reason));
+  h.press(1, 40, 40);
+  h.advance(.25, 1, true);
+  assert.ok(h.engaged);
+  h.move(1, 51, 40);
+  for (let i = 0; i < 330; i++) h.advance(1 / 60, 1, true);
+  const strides = new Set<number>();
+  for (let i = 0; i < 120; i++) {
+    h.move(1, 80 + i, 20 + i);
+    h.advance(1 / 30, 1, true);
+    strides.add(1 << Math.floor(h.density));
+    assert.equal(h.amount, 1);
+    assert.equal(h.ascent, 1);
+    assert.equal(h.steps(1), 12);
+  }
+  assert.deepEqual([...strides], [1, 2, 4, 8]);
+  h.release(2, 'cancel');
+  assert.ok(h.engaged);
+  h.release(1);
+  assert.equal(h.engaged, false);
+  h.advance(.1, 1, true);
+  assert.ok(h.amount < 1 && h.amount > 0);
+  // The glide of an earlier gesture must not latch a new drag.
+  h.press(2, 0, 0);
+  h.move(2, 15, 0);
+  for (let i = 0; i < 200; i++) h.advance(1 / 60, 1, true);
+  assert.equal(h.amount, 0);
+  assert.deepEqual(events, ['start', 'up']);
+});
+
+test('capture handoffs and other contacts leave the owner in control', () => {
+  const root = new EventTarget();
+  const doc = Object.assign(new EventTarget(), {
+    hidden: false, body: { classList: { contains: () => false } },
+  });
+  const g = globalThis as Record<string, unknown>;
+  const events: string[] = [];
+  const h = new PlaybackHold(reason => events.push(reason));
+  const send = (type: string, id = 1) => root.dispatchEvent(Object.assign(new Event(type), {
+    pointerId: id, isPrimary: id === 1, button: 0, clientX: 100, clientY: 100,
+  }));
+  const start = () => { send('pointerdown'); h.advance(.5, 1, true); assert.ok(h.engaged); };
+  try {
+    g['window'] = root;
+    g['document'] = doc;
+    bindPlaybackHold(root as HTMLCanvasElement, h, () => false, () => assert.fail('unexpected tap'));
+    send('pointerdown');
+    send('pointerdown', 2);
+    h.advance(.5, 1, true);
+    assert.equal(h.engaged, false);
+    start();
+    send('pointerdown', 2);
+    send('lostpointercapture');
+    send('pointercancel', 2);
+    send('pointerup', 2);
+    doc.dispatchEvent(new Event('visibilitychange'));
+    assert.ok(h.engaged);
+    send('pointerup');
+    assert.equal(h.engaged, false);
+    start();
+    send('pointercancel');
+    start();
+    send('blur');
+    start();
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    start();
+    send('pagehide');
+    assert.equal(h.engaged, false);
+    assert.deepEqual(events, ['start', 'up', 'start', 'cancel', 'start', 'blur', 'start', 'hidden', 'start', 'pagehide']);
+  } finally {
+    delete g['window'];
+    delete g['document'];
+  }
 });

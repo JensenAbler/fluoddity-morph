@@ -1,3 +1,4 @@
+import { HOLD_MS } from './playbackHold.ts';
 import { GLOBE_RADIUS, type SphereOrbit } from '../camera/sphere.ts';
 
 /** Projected surfaces have front and back intersections. Reserve canvas
@@ -46,7 +47,7 @@ export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit): void 
     consume(e);
     if (pointers.size) return;
     orbit.held = false;
-    if (orbit.enabled && e.type === 'pointerup' && origin && !moved &&
+    if (orbit.enabled && e.type === 'pointerup' && origin && !moved && e.timeStamp - origin.timeStamp < HOLD_MS &&
         Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) < 4) {
       orbit.spinning = !orbit.spinning;
     }

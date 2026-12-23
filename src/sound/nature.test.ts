@@ -34,7 +34,7 @@ async function render(rate: number, loaded = true) {
   // Silent neural and lead voices isolate each material at the final output.
   // A null control simulates lost readings. Undefined is an older sender.
   const play = (seconds: number, nature?: Float32Array | null, tone = false, hold = 0, ascent = 0, hz = 110,
-    fieldLevel = 1, shape = 0) => {
+    fieldLevel = 1, shape = 0, held = hold > 0) => {
     lead.hz = hz;
     if (tone) {
       lead.level = fieldLevel;
@@ -46,7 +46,10 @@ async function render(rate: number, loaded = true) {
     const blocks = Math.ceil(rate * seconds / 128);
     let l = 0, r = 0, diff = 0, prev = 0, peak = 0, samples = 0;
     for (let b = 0; b < blocks; b++) {
-      if (nature !== null && b % 17 === 0) machine.port.onmessage({ data: { ...message, nature, hold, ascent } });
+      if (nature !== null && b % 17 === 0) {
+        machine.port.onmessage({ data: { ...message, nature } });
+        machine.port.onmessage({ data: { held, hold, ascent } });
+      }
       machine.process(null, [[left, right]]);
       for (let k = 0; k < left.length; k++) {
         const x = left[k]!, y = right[k]!;
@@ -66,7 +69,10 @@ async function render(rate: number, loaded = true) {
       ascent: shepard.amount, partials: Array.from(shepard.step, x => x * rate), weights: Array.from(shepard.weight),
     };
   };
-  return Object.assign(play, { send: (data: unknown) => machine.port.onmessage({ data }) });
+  return Object.assign(play, {
+    send: (data: unknown) => machine.port.onmessage({ data }),
+    field: () => machine.port.onmessage({ data: message }),
+  });
 }
 
 test('each material reaches the stereo output and the cascade subsides without readings', async () => {
@@ -209,7 +215,7 @@ test('a hold sustains the same level through dark scenes, shape changes and the 
     play(1, dark, true, 1, 1, 95, 0, 1).rms,
   ];
   for (const rms of levels) assert.ok(rms > .059 && rms < .081, levels.join());
-  const releasing = play(.26, dark, true, .95, .95, 95, 0, 1).rms;
+  const releasing = play(.26, dark, true, .95, .95, 95, 0, 1, false).rms;
   assert.ok(releasing > .01 && releasing < .05);
   assert.ok(play(2, dark, true, 0, 0, 95, 0).rms < .001);
 });
@@ -222,8 +228,41 @@ test('muting silences the held synth even if the field keeps sending controls', 
   assert.ok(play(.8, dark, true, .5, 0, 85, 0).rms < .001);
 });
 
-test('a held note fades if the simulation stops sending readings', async () => {
+test('a held note fades if the simulation stops sending both controls and readings', async () => {
   const play = await render(48000);
   assert.ok(play(.75, new Float32Array(8), true, 1, 1).rms > .055);
   assert.ok(play(2.4, null).rms < .001);
+});
+
+test('gesture heartbeats sustain the climb through lost readings and late field packets', async () => {
+  const play = await render(48000);
+  play(.4, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), true);
+  for (let i = 0; i < 20; ++i) {
+    play.send({ held: true, hold: 1, ascent: 1 });
+    if (i === 10) play.field();
+    const note = play(.15, null);
+    if (i > 5) {
+      assert.ok(note.rms > .05 && note.rms < .09, String(note.rms));
+      assert.ok(note.ascent > .99 && Math.abs(note.hz - 165) < .1);
+    }
+  }
+  play.send({ held: false, hold: .5, ascent: .5 });
+  play.field();
+  const release = play(.6, null);
+  assert.ok(Math.abs(release.hz - Math.sqrt(110 * 165)) < .2);
+  assert.ok(release.rms < .03);
+  play.send({ held: false, hold: 0, ascent: 0 });
+  assert.ok(play(1.2, null).rms < .001);
+});
+
+test('a press before the first reading is audible and stale controls expire even with fresh field data', async () => {
+  const play = await render(44100, false);
+  play.send({ held: true, hold: .25, ascent: 0 });
+  assert.ok(play(.45, null).rms > .05);
+  play(.2, new Float32Array(8), true, 1, 1);
+  for (let i = 0; i < 12; ++i) {
+    play.field();
+    const note = play(.15, null);
+    if (i > 9) assert.ok(note.rms < .001);
+  }
 });

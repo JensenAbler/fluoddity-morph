@@ -430,7 +430,12 @@ export class Orchestrator implements CommandBus {
    * The pool persists in localStorage; everything else is session state.
    */
   private readonly evolver = new Evolver();
-  readonly playbackHold = new PlaybackHold();
+  readonly playbackHold = new PlaybackHold(reason => {
+    this.telemetry.event('playbackHold', {
+      reason, particles: this.system.entityCount, stride: this.system.holdStride,
+      steps: this.system.physicsSteps, birth: !!this.system.birth,
+    });
+  });
   /** The creature judge, and the worker that breeds and looks ahead for it. */
   private readonly creatures = new Creatures(workerScout());
   /** Cohort colour fade, held after Evolve stops. See `cohortFadeHold.ts`. */
@@ -1593,6 +1598,7 @@ export class Orchestrator implements CommandBus {
         byCohort: config.colorByCohort ? 1 - this.cohortFade : 0,
         steps: this.system.physicsSteps,
         transition: this.evolver.transition,
+        held: this.playbackHold.engaged,
         hold: this.playbackHold.amount,
         ascent: this.playbackHold.ascent,
         glow: this.pictureProbe?.value.glow,
@@ -2631,6 +2637,9 @@ export class Orchestrator implements CommandBus {
       frames: this.perfFrames,
       particles: this.system.entityCount,
       steps: this.system.physicsSteps,
+      held: this.playbackHold.engaged,
+      holdStride: this.system.holdStride,
+      birth: !!this.system.birth,
       canvas: this.system.canvasSize,
       worldSize: this.prefs.worldSize,
       heatOn: this.heatEnabled,

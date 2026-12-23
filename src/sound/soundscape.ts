@@ -37,6 +37,7 @@ export interface Heard {
   readonly dt: number;
   readonly arrivals: number;
   readonly transition: number;
+  readonly held: boolean;
   readonly hold: number;
   readonly ascent?: number;
   readonly glow?: number | undefined;
@@ -52,6 +53,10 @@ export class Soundscape {
   private wanted = false;
   private starting = false;
   private heardAt = 0;
+  private gestureAt = 0;
+  private held = false;
+  private hold = 0;
+  private ascent = 0;
   private pendingTap: number | null = null;
   private stepRate = 0;
   private arrivals = -1;
@@ -158,6 +163,8 @@ export class Soundscape {
       this.probe ??= new SoundProbe(this.device);
       this.scene = new Scene();
       this.heardAt = 0;
+      this.held = false;
+      this.hold = this.ascent = this.gestureAt = 0;
       this.node.port.postMessage({ on: this.wanted });
       if (this.pendingTap !== null) this.tap(this.pendingTap);
     } catch (err: unknown) {
@@ -175,6 +182,18 @@ export class Soundscape {
     if (!this.wanted || this.node === null || this.probe === null) return;
     if (frame.dt > 0) this.stepRate += (frame.steps / Math.max(frame.dt, 1 / 240) - this.stepRate) * 0.1;
     const now = performance.now();
+    // Send gesture edges immediately, before the asynchronous GPU read.
+    // A steady press keeps its own heartbeat even when the probe stalls.
+    const { held, hold, ascent = 0 } = frame;
+    const edge = held !== this.held || (hold === 0 && this.hold > 0);
+    const changed = hold !== this.hold || ascent !== this.ascent;
+    if (edge || ((held || hold > 0) && now - this.gestureAt >= (changed ? 1000 / 30 : 150))) {
+      this.node.port.postMessage({ held, hold, ascent });
+      this.gestureAt = now;
+      this.held = held;
+      this.hold = hold;
+      this.ascent = ascent;
+    }
     if (this.arrivals >= 0 && frame.arrivals !== this.arrivals) {
       const hits = this.scene.arrived(now / 1000);
       if (hits.length > 0) this.node.port.postMessage({ hits });
@@ -200,7 +219,7 @@ export class Soundscape {
       const dt = this.heardAt > 0 ? Math.min(0.5, at - this.heardAt) : 0.05;
       this.heardAt = at;
       const sound = this.scene.hear(reading, look, at, dt);
-      this.node.port.postMessage({ ...sound, hold: frame.hold, ascent: frame.ascent }, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
+      this.node.port.postMessage(sound, [sound.waves.buffer, sound.stripes.buffer, sound.lead.wave.buffer]);
     });
   }
 }

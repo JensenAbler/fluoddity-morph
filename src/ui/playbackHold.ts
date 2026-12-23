@@ -1,5 +1,8 @@
 const PEAK = 12;
 const RISE = 2.4;
+export const HOLD_MS = 240;
+const DRAG_SLOP = 10;
+type ReleaseReason = 'up' | 'drag' | 'multitouch' | 'cancel' | 'blur' | 'pagehide' | 'hidden' | 'disabled';
 const RETURN = 2.8;
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
@@ -74,24 +77,39 @@ export class PlaybackHold {
   amount = 0;
   ascent = 0;
 
+  private readonly changed: ((reason: 'start' | ReleaseReason) => void) | undefined;
+
+  constructor(changed?: (reason: 'start' | ReleaseReason) => void) {
+    this.changed = changed;
+  }
+
+  // The initiating pointer owns this hold, independent of physics load
+  // and the return glide of a previous gesture.
+  get engaged(): boolean { return this.pointer !== null && this.delay === 0; }
+
   press(id: number, x: number, y: number): void {
     this.pointer = id;
     this.x = x;
     this.y = y;
-    this.delay = .24;
+    this.delay = HOLD_MS / 1000;
   }
 
   move(id: number, x: number, y: number): void {
-    if (id === this.pointer && Math.hypot(x - this.x, y - this.y) > 10) this.release();
+    if (!this.engaged && id === this.pointer && Math.hypot(x - this.x, y - this.y) > DRAG_SLOP) {
+      this.release(id, 'drag');
+    }
   }
 
-  release(id?: number): void {
-    if (id === undefined || id === this.pointer) this.pointer = null;
+  release(id?: number, reason: ReleaseReason = 'up'): void {
+    if (this.pointer === null || (id !== undefined && id !== this.pointer)) return;
+    const active = this.engaged;
+    this.pointer = null;
+    if (active) this.changed?.(reason);
   }
 
   advance(dt: number, base: number, enabled: boolean, frameSeconds = dt): void {
     if (!enabled) {
-      this.release();
+      this.release(undefined, 'disabled');
       this.position = this.amount = this.extra = this.carry = 0;
       this.load = this.ascent = this.pathTime = this.peakTime = 0;
       this.density = 0;
@@ -101,7 +119,9 @@ export class PlaybackHold {
     if (this.position === 0 || this.pointer !== null)
       this.budget.observe(frameSeconds, this.position === 0, this.load, this.density);
     const active = this.pointer !== null ? Math.max(0, dt - this.delay) : 0;
+    const pending = this.delay > 0;
     this.delay = Math.max(0, this.delay - dt);
+    if (pending && this.engaged) this.changed?.('start');
     const atPeak = Math.max(0, active - (1 - this.position) * RISE);
     const delta = active / RISE - (dt - active) / RETURN;
     const t = this.position = Math.min(1, Math.max(0, this.position + delta));
@@ -145,9 +165,11 @@ export function bindPlaybackHold(canvas: HTMLCanvasElement, hold: PlaybackHold, 
   ripple: (x: number, y: number) => void): void {
   const opts = { capture: true, passive: true };
   let tap: { id: number; x: number; y: number; at: number } | null = null;
-  const cancel = () => { tap = null; hold.release(); };
+  const cancel = (reason: ReleaseReason) => { tap = null; hold.release(undefined, reason); };
   window.addEventListener('pointerdown', e => {
-    cancel();
+    // An early second contact can still start a pinch.
+    if (hold.engaged) return;
+    cancel('multitouch');
     if (!e.isPrimary || e.button !== 0 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     const immersive = document.body.classList.contains('fm-immersive');
     if (!immersive && editing()) return;
@@ -159,21 +181,29 @@ export function bindPlaybackHold(canvas: HTMLCanvasElement, hold: PlaybackHold, 
   }, opts);
   window.addEventListener('pointermove', e => {
     hold.move(e.pointerId, e.clientX, e.clientY);
-    if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null;
+    if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > DRAG_SLOP) tap = null;
   }, opts);
   window.addEventListener('pointerup', e => {
+    const active = hold.engaged;
     hold.release(e.pointerId);
+    if (tap?.id !== e.pointerId) return;
     const start = tap;
     tap = null;
-    if (!start || start.id !== e.pointerId || e.timeStamp - start.at > 240 ||
-        Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
+    if (active || e.timeStamp - start.at >= HOLD_MS ||
+        Math.hypot(e.clientX - start.x, e.clientY - start.y) > DRAG_SLOP) return;
     const box = canvas.getBoundingClientRect();
     const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
     if (x >= 0 && y >= 0 && x <= 1 && y <= 1) ripple(x, y);
   }, opts);
-  for (const type of ['pointercancel', 'lostpointercapture'] as const)
-    window.addEventListener(type, cancel, opts);
-  window.addEventListener('blur', cancel);
-  window.addEventListener('pagehide', cancel);
-  document.addEventListener('visibilitychange', cancel);
+  // Losing capture can just mean a handoff between elements. Up and
+  // cancel are observed at the window even after the target changes.
+  window.addEventListener('pointercancel', e => {
+    if (tap?.id === e.pointerId) tap = null;
+    hold.release(e.pointerId, 'cancel');
+  }, opts);
+  window.addEventListener('blur', () => cancel('blur'));
+  window.addEventListener('pagehide', () => cancel('pagehide'), opts);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancel('hidden');
+  }, opts);
 }
