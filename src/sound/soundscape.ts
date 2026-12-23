@@ -22,7 +22,7 @@ const processorUrl = new URL('./processor.js', import.meta.url).href;
 const STALL_MS = 2200;
 export type SoundStatus = 'off' | 'starting' | 'playing' | 'waiting' | 'retry';
 type Watcher = (on: boolean, status: SoundStatus) => void;
-export interface SoundEvent { status: SoundStatus; reason: string; context: string }
+export interface SoundEvent { status: SoundStatus; reason: string; context: string; standalone?: boolean; error?: string }
 
 const STORAGE_KEY = 'fluoddity-morph-sound';
 const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
@@ -93,10 +93,13 @@ export class Soundscape {
     watcher(this.status === 'playing', this.status);
   }
 
-  private show(status: SoundStatus, reason: string): void {
+  private show(status: SoundStatus, reason: string, error?: unknown): void {
     if (this.status === status) return;
     this.status = status;
-    this.report({ status, reason, context: this.context?.state ?? 'none' });
+    const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true
+      || window.matchMedia?.('(display-mode: standalone)').matches === true;
+    this.report({ status, reason, context: this.context?.state ?? 'none', standalone,
+      ...(error instanceof DOMException ? { error: error.name } : {}) });
     for (const watcher of this.watchers) watcher(status === 'playing', status);
   }
 
@@ -108,15 +111,23 @@ export class Soundscape {
   }
 
   /** A crossed-out speaker means retry, even if sound was already requested. */
-  toggle(): void {
+  toggle(enableOnly = false): void {
     const playing = this.status === 'playing' && this.context?.state === 'running'
       && performance.now() - this.lastRender < STALL_MS;
-    this.set(!(playing || (this.status === 'starting' && this.context?.state === 'running' && !this.node)));
+    this.set(enableOnly || !playing);
   }
 
   set(on: boolean): void {
     if (on && this.status === 'playing' && this.context?.state === 'running'
         && performance.now() - this.lastRender < STALL_MS) return;
+    // Until the first render, the button still means "on". Keep the module,
+    // queued tap and timeout intact, even if the previous resume never settled.
+    const c = this.context;
+    if (on && this.wanted && c && c.state !== 'closed'
+        && (this.status === 'starting' || this.status === 'waiting')) {
+      if (c.state !== 'running') this.unlock(c);
+      return;
+    }
     this.wanted = on;
     try { localStorage.setItem(STORAGE_KEY, on ? '1' : '0'); } catch { /* private window */ }
     if (this.suspendTimer !== null) clearTimeout(this.suspendTimer);
@@ -151,8 +162,10 @@ export class Soundscape {
   }
 
   private readonly first = (e: Event): void => {
-    if (!this.armed || document.hidden || (e.target instanceof Element && e.target.closest('[data-sound-toggle]'))) return;
+    if (!this.armed || document.hidden || (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help]'))) return;
     if (e instanceof KeyboardEvent && (e.key === 'Escape' || e.code === 'KeyU')) return;
+    // A touchscreen press can precede browser activation. Wait for release.
+    if (e.type === 'pointerdown' && (e as PointerEvent).pointerType === 'touch') return;
     if (!this.wanted) this.set(true);
     else if (this.context && this.context.state !== 'running') this.resume(this.context);
   };
@@ -210,12 +223,25 @@ export class Soundscape {
     this.watch(this.context);
   }
 
+  private unlock(c: AudioContext): void {
+    // Start a silent frame in the gesture itself, before waiting for the
+    // worklet. WebKit can leave a resume-only request suspended on relaunch.
+    this.resume(c);
+    try {
+      const source = c.createBufferSource();
+      source.buffer = c.createBuffer(1, 1, c.sampleRate);
+      source.connect(c.destination);
+      source.onended = () => source.disconnect();
+      source.start();
+    } catch { /* optional, the normal worklet path is still available */ }
+  }
+
   private resume(c: AudioContext): void {
     // Request inside the gesture, even while addModule or a previous resume
     // is pending. Neither promise is guaranteed to settle on interruption.
-    void c.resume().catch(() => {
+    void c.resume().catch((error: unknown) => {
       if (this.context === c && this.wanted && !document.hidden && c.state !== 'running') {
-        this.show('waiting', 'resume-blocked');
+        this.show('waiting', 'resume-blocked', error);
         this.listenForGesture();
       }
     });
@@ -269,7 +295,7 @@ export class Soundscape {
       const c = new AudioContext({ latencyHint: 'interactive' });
       this.context = c;
       c.addEventListener('statechange', () => this.stateChanged(c));
-      this.resume(c);
+      this.unlock(c);
       this.watch(c);
       void this.connect(c);
     } catch { this.failed('context'); }

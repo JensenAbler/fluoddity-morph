@@ -30,7 +30,7 @@ const CLASS = 'fm-immersive';
 const IDLE_MS = 2500;
 
 const STYLE = `
-body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]) { display: none !important; }
+body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]):not([data-audio-help]) { display: none !important; }
 /* In flat mode the backdrop receives the touch. Keep the gesture here
    even when the finger moves. Normal panel scrolling resumes on exit. */
 body.${CLASS} { touch-action: none; }
@@ -96,20 +96,24 @@ type SoundStatus = import('../sound/soundscape.ts').SoundStatus;
 
 /** The live soundscape, as much of it as a button needs (`sound/soundscape.ts`). */
 export interface SoundSwitch {
-  toggle(): void;
+  toggle(enableOnly?: boolean): void;
   /** Called at once with the present state, then on every change. */
   onChange(watcher: (on: boolean, status: SoundStatus) => void): void;
 }
 
 /** A loudspeaker, with waves when on and a stroke through it when off. */
-export function soundIcon(on: boolean, size = 16): SVGSVGElement {
+export function soundIcon(on: boolean, size = 16, status?: SoundStatus): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.style.display = 'block';
   const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'M2 6v4h2.6L8 13V3L4.6 6z' + (on ? 'M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.4 3.8a6 6 0 0 1 0 8.4' : 'M11 6l4 4M15 6l-4 4'));
+  svg.style.pointerEvents = 'none';
+  const mark = on ? 'M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.4 3.8a6 6 0 0 1 0 8.4'
+    : status === 'starting' ? 'M10 8h.1M12.4 8h.1M14.8 8h.1'
+    : status === 'retry' || status === 'waiting' ? 'M12 4v5M12 11.5v.2' : 'M11 6l4 4M15 6l-4 4';
+  path.setAttribute('d', 'M2 6v4h2.6L8 13V3L4.6 6z' + mark);
   path.setAttribute('fill', 'none');
   path.setAttribute('stroke', 'currentColor');
   path.setAttribute('stroke-width', '1.4');
@@ -122,16 +126,76 @@ export function soundIcon(on: boolean, size = 16): SVGSVGElement {
 /** Keep a button's icon and label in step with the sound. */
 export function bindSoundButton(button: HTMLButtonElement, sound: SoundSwitch, size: number): void {
   button.dataset['soundToggle'] = '';
+  // The indication can change between press and click. A tap on a muted
+  // speaker must never mute audio that just started, including on relaunch.
+  let enableOnly = false;
+  button.addEventListener('pointerdown', e => {
+    if (e.isPrimary) enableOnly = button.getAttribute('aria-pressed') !== 'true';
+  });
+  button.addEventListener('pointercancel', () => { enableOnly = false; });
+  button.addEventListener('keydown', () => { enableOnly = false; });
+  button.addEventListener('touchend', e => {
+    const touch = e.changedTouches[0];
+    if (!enableOnly || !touch || e.touches.length) return;
+    const r = button.getBoundingClientRect();
+    if (touch.clientX < r.left || touch.clientX > r.right || touch.clientY < r.top || touch.clientY > r.bottom) return;
+    // Try inside the native release, before WebKit synthesizes a click.
+    // The click can still resume a blocked context, without toggling off.
+    sound.toggle(true);
+  }, { passive: true });
+  button.addEventListener('click', () => {
+    sound.toggle(enableOnly);
+    enableOnly = false;
+  });
   sound.onChange((on, status) => {
     const waiting = status === 'waiting' || status === 'retry';
     const label = on ? 'Turn the sound off' : waiting ? 'Retry sound' :
       status === 'starting' ? 'Starting sound' : 'Turn the sound on';
     button.dataset['soundState'] = status;
-    button.replaceChildren(soundIcon(on, size));
+    button.replaceChildren(soundIcon(on, size, status));
     button.title = label + ' (U)';
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-busy', String(status === 'starting'));
     button.setAttribute('aria-pressed', String(on));
+  });
+}
+
+/** Give a failed launch a way out even when the corner controls fade. */
+export function bindSoundRecovery(sound: SoundSwitch): void {
+  const notice = document.createElement('div');
+  notice.dataset['audioHelp'] = '';
+  notice.setAttribute('role', 'status');
+  notice.style.cssText = 'position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 54px);'
+    + 'left:50%;transform:translateX(-50%);width:max-content;max-width:80vw;padding:9px 14px;'
+    + 'border-radius:14px;background:rgba(25,25,28,.88);color:#fff;text-align:center;'
+    + 'font:14px/1.4 system-ui,sans-serif;pointer-events:none';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  sound.onChange((_, status) => {
+    clearTimeout(timer);
+    notice.remove();
+    if (status !== 'retry' || document.hidden) return;
+    notice.textContent = 'Sound couldn’t start. Tap the speaker to retry.';
+    if ((navigator as Navigator & { standalone?: boolean }).standalone) {
+      notice.textContent = 'Sound couldn’t start. Try opening this page in Safari.';
+      if (navigator.clipboard) {
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = 'Copy link';
+        copy.style.cssText = 'pointer-events:auto;display:block;margin:auto;border:0;background:none;'
+          + 'color:inherit;text-decoration:underline;padding:8px;font:inherit;cursor:pointer';
+        copy.addEventListener('click', async () => {
+          const url = new URL(location.href);
+          url.searchParams.set('sound', '1');
+          try {
+            await navigator.clipboard.writeText(url.href);
+            copy.textContent = 'Copied. Paste into Safari.';
+          } catch { copy.textContent = location.host; }
+        });
+        notice.append(copy);
+      }
+    }
+    document.body.append(notice);
+    timer = setTimeout(() => notice.remove(), 10000);
   });
 }
 
@@ -189,7 +253,7 @@ export class Immersive {
   private gestureArmed = false;
   private readonly onGesture = (e: Event): void => {
     // Fullscreen must not spend the speaker button's user activation.
-    if (e.target instanceof Element && e.target.closest('[data-sound-toggle]')) return;
+    if (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help]')) return;
     if (e instanceof KeyboardEvent && e.code === 'KeyU') return;
     // Escape is the way OUT; it must never be the thing that goes fullscreen.
     if (e instanceof KeyboardEvent && e.key === 'Escape') return;
@@ -369,7 +433,6 @@ export class Immersive {
         bindSoundButton(sb, sound, 20);
         sb.addEventListener('click', (e) => {
           e.stopPropagation();
-          sound.toggle();
           this.wake();
         });
         marks.append(sb);

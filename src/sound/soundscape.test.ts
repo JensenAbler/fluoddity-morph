@@ -9,18 +9,22 @@ const settle = () => new Promise<void>(done => setImmediate(done));
 function environment(t: TestContext) {
   const win = new EventTarget(), doc = Object.assign(new EventTarget(), { hidden: false });
   const memory = new Map<string, string>();
-  const state = { blocked: false, pending: false, denySession: false, fail: false, resumeCalls: 0 };
+  const state = { blocked: false, pending: false, denySession: false, fail: false, resumeCalls: 0, kicks: 0, hangs: false };
   const contexts: Context[] = [], nodes: Node[] = [];
   const modules: Array<() => void> = [];
   t.mock.timers.enable({ apis: ['setTimeout'] });
   class Context extends EventTarget {
     state = 'suspended';
     destination = {};
+    sampleRate = 48000;
+    createBuffer() { return {}; }
+    createBufferSource() { return { connect() {}, start() { state.kicks++; } }; }
     audioWorklet = { addModule: () => state.pending ? new Promise<void>(r => modules.push(r)) : Promise.resolve() };
     constructor() { super(); if (state.fail) throw Error('unavailable'); contexts.push(this); }
     change(s: string) { this.state = s; this.dispatchEvent(new Event('statechange')); }
     async resume() {
       state.resumeCalls++;
+      if (state.hangs) return new Promise<void>(() => {});
       if (state.blocked) throw Error('no activation');
       this.change('running');
     }
@@ -58,7 +62,7 @@ function environment(t: TestContext) {
   return { state, win, contexts, nodes, modules, sound, log, buttons, hide, memory };
 }
 
-test('blocked start never paints on, speaker retries in the click and retired listeners stay retired', async t => {
+test('a blocked start can resume on the speaker without throwing away its worklet', async t => {
   const { state, sound, contexts, nodes, buttons, win } = environment(t);
   state.blocked = state.denySession = true;
   sound.toggle();
@@ -66,23 +70,81 @@ test('blocked start never paints on, speaker retries in the click and retired li
   assert.equal(buttons.includes(true), false);
   state.blocked = false;
   sound.toggle();
-  assert.equal(contexts[1]?.state, 'running');
-  assert.equal(contexts[0]?.state, 'closed');
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0]?.state, 'running');
+  assert.equal(state.kicks, 2);
   await settle();
   assert.equal(buttons.at(-1), false);
-  nodes[1]!.beat();
-  contexts[0]!.change('interrupted');
+  nodes[0]!.beat();
   assert.equal(buttons.at(-1), true);
-  contexts[1]!.change('interrupted');
+  contexts[0]!.change('interrupted');
   assert.equal(buttons.at(-1), false);
   win.dispatchEvent(new Event('touchend'));
-  nodes[1]!.beat();
+  nodes[0]!.beat();
   assert.equal(buttons.at(-1), true);
   sound.toggle();
   win.dispatchEvent(new Event('click'));
   t.mock.timers.tick(901);
-  assert.equal(contexts[1]!.state, 'closed');
+  assert.equal(contexts[0]!.state, 'closed');
   assert.equal(sound.on, false);
+});
+
+test('saved-on relaunch waits for touch release and repeated requests cannot cancel startup', async t => {
+  const { state, sound, win, contexts, modules, nodes, memory, log } = environment(t);
+  memory.set('fluoddity-morph-sound', '1');
+  state.pending = state.hangs = true;
+  sound.arm(null);
+  win.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+  assert.equal(contexts.length, 0);
+  win.dispatchEvent(new Event('pointerup'));
+  assert.equal(state.resumeCalls, 1);
+  state.hangs = false;
+  sound.toggle(true);
+  assert.equal(state.resumeCalls, 2);
+  assert.equal(contexts[0]?.state, 'running');
+  sound.toggle();
+  assert.equal(modules.length, 1);
+  modules[0]!();
+  await settle();
+  sound.toggle();
+  assert.equal(log.at(-1)?.status, 'starting');
+  nodes[0]!.beat();
+  sound.toggle(true); // Compatibility click after the first render.
+  assert.equal(log.at(-1)?.status, 'playing');
+  assert.equal(memory.get('fluoddity-morph-sound'), '1');
+  assert.equal(contexts.length, 1);
+  sound.toggle();
+  assert.equal(memory.get('fluoddity-morph-sound'), '0');
+});
+
+test('a permanently suspended relaunch times out even with repeated taps, then allows a clean retry', async t => {
+  const { state, sound, contexts, nodes, buttons, log } = environment(t);
+  state.hangs = true;
+  sound.toggle();
+  await settle();
+  for (let i = 0; i < 6; i++) {
+    t.mock.timers.tick(300);
+    sound.toggle(true);
+  }
+  assert.equal(contexts.length, 1);
+  t.mock.timers.tick(400); // First stall. Tapping must not restart the deadline.
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(400);
+    sound.toggle(true);
+  }
+  assert.equal(contexts.length, 1);
+  t.mock.timers.tick(200);
+  assert.equal(log.at(-1)?.status, 'retry');
+  assert.equal(buttons.includes(true), false);
+  assert.equal(contexts[0]?.state, 'closed');
+  state.hangs = false;
+  sound.toggle();
+  await settle();
+  contexts[0]!.change('interrupted');
+  nodes[0]!.beat();
+  assert.equal(log.at(-1)?.status, 'starting');
+  nodes[1]!.beat();
+  assert.equal(log.at(-1)?.status, 'playing');
 });
 
 test('a gesture can resume during addModule and a stale load cannot replace a new node', async t => {

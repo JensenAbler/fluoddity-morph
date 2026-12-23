@@ -34,6 +34,7 @@ import {
 import { PREFS, settingFor } from './ui/settingsSpec.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
 import { Soundscape } from './sound/soundscape.ts';
+import { bindSoundRecovery } from './ui/immersive.ts';
 import { Webcam } from './webcam/webcam.ts';
 import { STUDIO_CAMERA_STORAGE_KEY } from './webcam/webcamSettings.ts';
 import { RECORDING_FPS, driverAction } from './recorder/recordingSettings.ts';
@@ -253,6 +254,7 @@ async function start(): Promise<void> {
   // tap because no browser lets a page make noise before one.
   const sound = new Soundscape(device, event => orchestrator.soundEvent(event));
   orchestrator.sound = sound;
+  bindSoundRecovery(sound);
   sound.arm(params.get('sound'));
 
   // --- `?uploadsaves`: send this browser's saves to the server ---------------

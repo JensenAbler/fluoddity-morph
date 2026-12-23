@@ -756,7 +756,6 @@ export class MutationOverlay {
       button.style.cssText = GEAR_BUTTON_CSS;
       bindSoundButton(button, sound, 14);
       button.addEventListener('click', () => {
-        sound.toggle();
         button.blur();
       });
       this.soundButton = button;
