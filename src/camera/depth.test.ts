@@ -6,6 +6,20 @@ import { packCamBrushUniforms, type CameraView } from './cameraUniforms.ts';
 import { packFrameAssemblyUniforms, NO_OVERLAYS } from '../assembler/assemblerUniforms.ts';
 import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
 
+test('a fresh sphere starts on one surface and keeps a mix ready for Show depth', () => {
+  const s = new SphereOrbit();
+  s.toggle('sphere');
+  assert.equal(s.depth.bypass, true);
+  assert.equal(s.depth.pack(false)[1], 0);
+  assert.equal(s.depth.pack(false)[3], 0);
+  s.depth.bypass = false;
+  assert.ok(s.depth.pack(false)[1]! > 0);
+  s.depth.bypass = true;
+  s.depth.apply({ ...DEFAULT_DEPTH, amount: -40 });
+  assert.equal(s.depth.bypass, false);
+  assert.equal(s.depth.pack(false)[1], Math.fround(-.4));
+});
+
 test('every sphere depth preset uses native physics, with Torus and flat unchanged', () => {
   const s = new SphereOrbit();
   const view: CameraView = { canvasSize: [500, 820], windowSize: [380, 840], pan: [0,0], zoom: 1, sphere: s };

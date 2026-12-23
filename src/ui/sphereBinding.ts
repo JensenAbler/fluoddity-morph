@@ -1,12 +1,18 @@
-import { HOLD_MS } from './playbackHold.ts';
+import { DRAG_SLOP, HOLD_MS, type PlaybackHold } from './playbackHold.ts';
 import { GLOBE_RADIUS, type SphereOrbit } from '../camera/sphere.ts';
 
-/** Projected surfaces have front and back intersections. Reserve canvas
- * input for orbiting and leave menu and immersive controls available. */
-export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit): void {
+// Use the tail of the gesture, including time spent slowing down before lift.
+// Thresholds are in CSS pixels, independent of zoom and display density.
+const RECENT_MS = 90;
+const FLICK_SPEED = 220; // px/s
+
+/** The window handles mutation taps and fast-forward first. Only a drag
+ * takes control of the sphere, so a tap cannot interrupt an existing glide. */
+export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit, hold: PlaybackHold): void {
   const pointers = new Map<number, PointerEvent>();
   let origin: PointerEvent | null = null;
   let moved = false;
+  let recent: PointerEvent[] = [];
   const consume = (event: Event): void => {
     event.stopImmediatePropagation();
     if (event.cancelable) event.preventDefault();
@@ -15,15 +21,38 @@ export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit): void 
     const [a,b] = pointers.values();
     return a && b ? Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) : 0;
   };
+  const radius = () => Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight) * GLOBE_RADIUS * orbit.zoom / 2);
+  const drag = (prev: PointerEvent, e: PointerEvent): void => {
+    if (!origin || !orbit.enabled) return;
+    const travel = Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY);
+    if (!moved && (orbit.spherical ? travel <= DRAG_SLOP : travel < 4)) return;
+    const from = moved ? prev : origin;
+    moved = true;
+    orbit.held = true;
+    const r = radius();
+    orbit.turn((e.clientX - from.clientX) / r, (from.clientY - e.clientY) / r);
+    if (!orbit.spherical) return;
+    recent.push(e);
+    while (recent.length > 1 && recent[0]!.timeStamp < e.timeStamp - RECENT_MS) recent.shift();
+  };
   canvas.addEventListener('pointerdown', (e) => {
     if (!orbit.enabled) return;
     consume(e);
     if (e.button !== 0) return;
-    if (pointers.size === 0) { origin = e; moved = false; }
-    else moved = true;
+    if (pointers.size === 0) {
+      origin = e;
+      moved = false;
+      recent = [e];
+      orbit.held = orbit.toroidal;
+    } else {
+      // A pinch owns the whole contact sequence, including staggered lifts.
+      origin = null;
+      recent = [];
+      orbit.held = true;
+      if (orbit.spherical) orbit.stop();
+    }
     pointers.set(e.pointerId, e);
     canvas.setPointerCapture(e.pointerId);
-    orbit.held = true;
   }, true);
   canvas.addEventListener('pointermove', (e) => {
     const prev = pointers.get(e.pointerId);
@@ -36,31 +65,54 @@ export function bindSphere(canvas: HTMLCanvasElement, orbit: SphereOrbit): void 
       if (before > 1) orbit.magnify(distance() / before);
       return;
     }
-    if (!moved && origin && Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) < 4) return;
-    const from = moved ? prev : origin ?? prev;
-    moved = true;
-    const radius = Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight) * GLOBE_RADIUS * orbit.zoom / 2);
-    orbit.turn((e.clientX - from.clientX) / radius, (from.clientY - e.clientY) / radius);
+    if (orbit.spherical && hold.engaged) {
+      origin = null;
+      return;
+    }
+    drag(prev, e);
   }, true);
   const finish = (e: PointerEvent): void => {
-    if (!pointers.delete(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    pointers.delete(e.pointerId);
     consume(e);
     if (pointers.size) return;
-    orbit.held = false;
-    if (orbit.enabled && e.type === 'pointerup' && origin && !moved && e.timeStamp - origin.timeStamp < HOLD_MS &&
-        Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) < 4) {
-      orbit.spinning = !orbit.spinning;
+    if (orbit.enabled && e.type === 'pointerup' && origin) {
+      const short = e.timeStamp - origin.timeStamp < HOLD_MS;
+      if (orbit.toroidal) {
+        if (!moved && short && Math.hypot(e.clientX - origin.clientX, e.clientY - origin.clientY) < 4)
+          orbit.spinning = !orbit.spinning;
+      } else if (moved || short) {
+        // Some devices deliver the last movement only on pointerup.
+        drag(prev, e);
+        const start = recent[0];
+        if (moved && start && e.timeStamp > start.timeStamp) {
+          const dx = e.clientX - start.clientX, dy = start.clientY - e.clientY;
+          const seconds = Math.max(.016, (e.timeStamp - start.timeStamp) / 1000);
+          const distancePx = Math.hypot(dx, dy);
+          if (distancePx > DRAG_SLOP && distancePx / seconds >= FLICK_SPEED) {
+            const scale = 1 / (seconds * radius());
+            orbit.flick(dx * scale, dy * scale);
+          }
+        }
+      }
     }
+    orbit.held = false;
     origin = null;
+    recent = [];
   };
   canvas.addEventListener('pointerup', finish, true);
   canvas.addEventListener('pointercancel', finish, true);
   canvas.addEventListener('lostpointercapture', finish, true);
-  window.addEventListener('blur', () => {
+  const cancel = () => {
     pointers.clear();
     origin = null;
+    recent = [];
     orbit.held = false;
-  });
+  };
+  window.addEventListener('blur', cancel);
+  window.addEventListener('pagehide', cancel);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
   canvas.addEventListener('wheel', (e) => {
     if (!orbit.enabled) return;
     consume(e);

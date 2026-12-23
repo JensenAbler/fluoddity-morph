@@ -309,11 +309,9 @@ async function start(): Promise<void> {
   if (params.has('torus') && params.get('torus') !== '0') cameraState.sphere.toggle('torus');
   else if (params.has('sphere') && params.get('sphere') !== '0') {
     cameraState.sphere.toggle('sphere');
-    // Old bare native links open on the surface. An explicit mix always wins.
-    cameraState.sphere.depth.bypass = params.get('sphere') === 'native' && !params.has('depth');
   }
   const refreshDepth = bindDepth(params, orchestrator);
-  bindSphere(canvas, cameraState.sphere);
+  bindSphere(canvas, cameraState.sphere, orchestrator.playbackHold);
   const requestedMode = params.get('camera');
   if (requestedMode !== null) {
     if ((CAMERA_MODES as readonly string[]).includes(requestedMode)) {

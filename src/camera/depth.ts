@@ -93,7 +93,8 @@ export function shuffleDepth(previous: DepthMix, random = Math.random): DepthMix
 
 export class SphereDepth {
   mix = { ...DEFAULT_DEPTH };
-  bypass = false;
+  // Keep the mix ready for Show depth. A fresh sphere starts on its surface.
+  bypass = true;
   open = false;
 
   apply(mix: DepthMix): void {

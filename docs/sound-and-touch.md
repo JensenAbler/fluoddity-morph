@@ -1,5 +1,9 @@
 # Sound and touch
 
+Sphere opens on a single surface. Choose **Show depth** in the depth panel to raise the particles, or load a saved mix. Shared mixes retain their depth setting.
+
+Tap the sphere to mutate without changing the orbit. Drag to turn it, then flick to let it coast in the direction of release. Slow down or pause before lifting to stop the orbit. Pinch to zoom.
+
 Tap during immersive playback or on a curved surface. A gust moves the particles near your finger and tapers off just beyond twice the mutation radius on a typical screen. Its impulse follows the surface and preserves existing momentum. The light continues across the scene for up to 1.85 seconds. Paused frames and flat editing retain the visual wave alone.
 
 The inner 36% of the mutation radius receives full strength. The effect then tapers smoothly to zero at the rim. Taps draw from 32 variations in random order without repeats until the set is exhausted. Consecutive taps always differ. A repeated hit carries the accumulated strength into the new variation and increases it with diminishing returns. Each particle keeps its own original cohort as a parent. A stationary creature can keep its mutations indefinitely. Progress through a crossing gradually blends them back into the new creature during the second half of the change. A late hit can carry over into the following creature.

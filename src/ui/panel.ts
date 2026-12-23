@@ -905,7 +905,9 @@ export class Panel {
         orbit.toggle(mode);
         const label = orbit.spherical ? 'Sphere · Native motion' : 'Torus · Standard physics';
         this.toast.show(orbit.enabled
-          ? label + ' · Drag to turn, tap to spin, pinch or scroll to zoom.'
+          ? label + (orbit.spherical
+            ? ' · Tap to mutate, flick to orbit, pinch or scroll to zoom.'
+            : ' · Drag to turn, tap to spin, pinch or scroll to zoom.')
           : 'Flat view restored.');
       },
       onSphereDepth: () => opts.cameraState?.showSphereDepth(),

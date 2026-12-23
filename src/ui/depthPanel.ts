@@ -115,9 +115,9 @@ export function bindDepth(params: URLSearchParams, player: {
   const more = find('[data-more]');
   const details = find('#depth-details');
   status.textContent = message;
-  const history: DepthMix[] = [];
+  const history: { mix: DepthMix; bypass: boolean }[] = [];
   const remember = () => {
-    history.push({ ...depth.mix });
+    history.push({ mix: { ...depth.mix }, bypass: depth.bypass });
     if (history.length > 64) history.shift();
   };
   const rebuild = () => {
@@ -221,7 +221,8 @@ export function bindDepth(params: URLSearchParams, player: {
   undo.onclick = () => {
     const previous = history.pop();
     if (previous) {
-      depth.apply(previous);
+      depth.apply(previous.mix);
+      depth.bypass = previous.bypass;
       log.record('undo');
     }
     status.textContent = '';

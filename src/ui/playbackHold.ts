@@ -1,7 +1,7 @@
 const PEAK = 12;
 const RISE = 2.4;
 export const HOLD_MS = 240;
-const DRAG_SLOP = 10;
+export const DRAG_SLOP = 10;
 type ReleaseReason = 'up' | 'drag' | 'multitouch' | 'cancel' | 'blur' | 'pagehide' | 'hidden' | 'disabled';
 const RETURN = 2.8;
 const smooth = (t: number): number => t * t * (3 - 2 * t);

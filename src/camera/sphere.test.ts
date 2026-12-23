@@ -14,6 +14,10 @@ test('globe camera is independent and never changes the saved flat view', () => 
   assert.equal(globe.yaw, 0);
   globe.enabled = true;
   globe.advance(1);
+  assert.equal(globe.yaw, 0);
+  assert.equal(globe.spinning, false);
+  globe.flick(1, 0);
+  globe.advance(1);
   assert.ok(globe.yaw > 0);
   globe.held = true;
   const frozen = globe.yaw;
@@ -30,10 +34,53 @@ test('globe camera is independent and never changes the saved flat view', () => 
   assert.equal(globe.zoom, 0.35);
   state.reset();
   assert.equal(globe.zoom, 1);
-  assert.equal(globe.spinning, true);
+  assert.equal(globe.spinning, false);
   assert.equal(globe.yaw, 0);
   assert.deepEqual(state.pan, [0.21, -0.45]);
   assert.equal(state.zoom, 2.5);
+});
+
+test('a flick coasts in both directions and settles independently of frame rate', () => {
+  const arcs = [30, 60, 120].map(fps => {
+    const s = new SphereOrbit();
+    s.toggle('sphere');
+    s.flick(-2, .7);
+    s.advance(1 / fps);
+    const start = s.yaw;
+    assert.ok(start < 0 && s.pitch > .18);
+    for (let i = 1; i < fps; ++i) s.advance(1 / fps);
+    const yaw = s.yaw;
+    assert.ok(yaw < start);
+    s.advance(1 / fps);
+    assert.ok(Math.abs(s.yaw - yaw) < Math.abs(start));
+    s.advance(6);
+    assert.equal(s.spinning, false);
+    const last = s.yaw;
+    s.advance(2);
+    assert.equal(s.yaw, last);
+    return yaw;
+  });
+  assert.ok(Math.max(...arcs) - Math.min(...arcs) < 1e-10);
+});
+
+test('poles limit tilt, a manual drag takes over, and torus keeps its separate spin', () => {
+  const s = new SphereOrbit();
+  s.toggle('sphere');
+  s.flick(5, 100);
+  s.advance(1);
+  assert.equal(s.pitch, Math.PI / 2);
+  assert.ok(s.yaw > 0 && s.yaw < 1);
+  s.turn(0, -.1);
+  assert.equal(s.spinning, false);
+  s.flick(1, 0);
+  s.toggle('sphere');
+  s.toggle('sphere');
+  assert.equal(s.spinning, false);
+  s.toggle('torus');
+  s.advance(1);
+  assert.equal(s.yaw, Math.PI / 26);
+  s.toggle('sphere');
+  assert.equal(s.spinning, false);
 });
 
 test('native trail map, display and capture use one projection block', () => {
