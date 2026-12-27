@@ -648,6 +648,10 @@
           "path": "Favorites/Honey Lotus.json"
         },
         {
+          "name": "Inchworm",
+          "path": "Favorites/Inchworm.json"
+        },
+        {
           "name": "Iris Choir",
           "path": "Favorites/Iris Choir.json"
         },
@@ -826,6 +830,10 @@
         {
           "name": "Wanderer",
           "path": "Favorites/Wanderer.json"
+        },
+        {
+          "name": "Webbed",
+          "path": "Favorites/Webbed.json"
         },
         {
           "name": "Whisker Pearls",
