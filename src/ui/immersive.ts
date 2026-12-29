@@ -30,7 +30,7 @@ const CLASS = 'fm-immersive';
 const IDLE_MS = 2500;
 
 const STYLE = `
-body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]):not([data-audio-help]) { display: none !important; }
+body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]):not([data-audio-help]):not([data-inspect-ui]):not(#inspect-rule-picker) { display: none !important; }
 /* In flat mode the backdrop receives the touch. Keep the gesture here
    even when the finger moves. Normal panel scrolling resumes on exit. */
 body.${CLASS} { touch-action: none; }
@@ -234,7 +234,7 @@ export class Immersive {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onActivity = (): void => this.wake();
   private readonly onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && this.active) {
+    if (e.key === 'Escape' && this.active && !document.querySelector('#inspect-rule-picker[open], #particle-inspect.tracking')) {
       e.preventDefault();
       this.exit();
     }
@@ -253,7 +253,7 @@ export class Immersive {
   private gestureArmed = false;
   private readonly onGesture = (e: Event): void => {
     // Fullscreen must not spend the speaker button's user activation.
-    if (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help]')) return;
+    if (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help], [data-inspect-ui], #inspect-rule-picker')) return;
     if (e instanceof KeyboardEvent && e.code === 'KeyU') return;
     // Escape is the way OUT; it must never be the thing that goes fullscreen.
     if (e instanceof KeyboardEvent && e.key === 'Escape') return;

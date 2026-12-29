@@ -139,6 +139,7 @@ export interface CameraFrame {
 export class Camera {
   private readonly device: GPUDevice;
   readonly state: CameraState;
+  inspection?: CameraView['inspection'];
 
   /**
    * The format the camera renders into: the HDR target's, not the swap chain's.
@@ -545,6 +546,7 @@ export class Camera {
       pan: this.state.pan,
       zoom: this.state.zoom,
       sphere: this.state.sphere,
+      inspection: this.inspection,
     };
     // Both modes' uniforms, unconditionally. Writing only the active mode's
     // would leave the other stale, and the mode can change between frames --
@@ -554,7 +556,13 @@ export class Camera {
     const orbit = this.state.sphere;
     const drawDots = orbit.spherical && !this.state.usesTrailMap(frame.particlesOnly);
     if (drawDots) {
-      queue.writeBuffer(this.dotUniforms, 0, orbit.depth.pack(!frame.particlesOnly));
+      const depth = orbit.depth.pack(!frame.particlesOnly);
+      if (this.inspection) {
+        // Return to the actual sensing surface during the approach.
+        depth[1] = depth[1]! * (1 - this.inspection.flatten);
+        depth[3] = depth[3]! * (1 - this.inspection.flatten);
+      }
+      queue.writeBuffer(this.dotUniforms, 0, depth);
     }
     if (drawDots && orbit.depth.mix.solid) {
       if (!this.depthTarget) {

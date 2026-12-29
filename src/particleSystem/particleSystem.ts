@@ -105,6 +105,7 @@ import canvasSource from './shaders/canvas.wgsl';
 import entityPickSource from './shaders/entityPick.wgsl';
 import cohortRulesSource from './shaders/cohortRules.wgsl';
 import { configSlots } from './configSlots.ts';
+import { InspectionProbe, inspectCandidates, type InspectCandidate, type InspectSnapshot } from './inspection.ts';
 
 // Re-exported so callers have one import for the simulation. The definitions
 // live in `dispatch.ts` because this module imports `.wgsl`, which only
@@ -196,6 +197,53 @@ export class ParticleSystem {
   pathCircle = 0;
   birth: import('./birthField.ts').BirthField | null = null;
   spherical = false;
+
+  // Inspection reads the visible state and front trail using the very same
+  // frame counter as the next physical step. This works during pause too.
+  private inspectionModule: GPUShaderModule | null = null;
+  private probe: InspectionProbe | null = null;
+  private inspectedSlot: number | null = null;
+
+  get inspectIndex(): number | null { return this.inspectedSlot; }
+  set inspectIndex(value: number | null) {
+    if (value === this.inspectedSlot) return;
+    this.inspectedSlot = value;
+    this.probe?.clear();
+  }
+
+  get inspection(): InspectSnapshot | null { return this.probe?.current ?? null; }
+
+  inspectCandidates(): Promise<InspectCandidate[]> {
+    return inspectCandidates(this.device, this.entityBuffer, this.activeEntityCount);
+  }
+
+  /** Record after the simulation and before queue.submit(), even on pause. */
+  recordInspection(encoder: GPUCommandEncoder): void {
+    const index = this.inspectedSlot;
+    if (index === null || !this.inspectionModule || !this.computeTextureLayout) return;
+    if (!Number.isInteger(index) || index < 0 || index >= this.activeEntityCount || !this._frameCount) {
+      this.probe?.clear();
+      return;
+    }
+    const [wrap, parity] = this.textureGroupIndex();
+    const textures = this.computeTextureGroups[wrap]?.[parity];
+    if (!textures) return;
+    this.probe ??= new InspectionProbe(
+      this.device, this.inspectionModule, this.computeTextureLayout, this.perCohort,
+    );
+    if (!this.probe.available) return;
+    this.recordRuleBake(encoder);
+    if (this.rulesDirty) return;
+    const uniforms = packEntityUpdateUniforms(
+      this.worldConfig(), this.canvasSize, this.strafeFieldSize, this._frameCount,
+      null, this.strafeFieldBound, this.fieldStrengths, this.cameraStrengths,
+      this.birth, 1, 1, 1, index,
+    );
+    this.probe.record(encoder, this.entityBuffer, this.configBuffer, textures, uniforms);
+  }
+
+  /** Start mapping only once the command buffer above has been submitted. */
+  beginInspectionReadback(): void { this.probe?.beginReadback(); }
 
   /**
    * The reset sentinel. Zero is watched by all three shaders -- see `reset()`.
@@ -769,6 +817,9 @@ export class ParticleSystem {
       this.cohortRulesLayout = cohortRulesLayout;
     }
 
+    this.probe?.destroy();
+    this.probe = null;
+    this.inspectionModule = entityModule;
     this.computeTextureLayout = computeTextureLayout;
     this.canvasTextureLayout = canvasTextureLayout;
 
@@ -1081,6 +1132,7 @@ export class ParticleSystem {
    */
   reset(): void {
     this.clearTaps();
+    this.probe?.clear();
     this._frameCount = 0;
   }
 
@@ -2220,6 +2272,9 @@ export class ParticleSystem {
     this.pickGeneration++;
     this.pickPhase = 'idle';
     this.pickStaging.unmap();
+    this.probe?.destroy();
+    this.probe = null;
+    this.inspectionModule = null;
 
     this.entityBuffer.destroy();
     this.configBuffer.destroy();

@@ -139,6 +139,7 @@ struct EntityUpdateUniforms {
     // xyz: world point or unit normal   w: local radius (0 outside a birth)
     birth      : vec4f,
     // x: this tick's stride, y: stride on extra ticks, z: ticks this frame
+    // w: bitcast<u32> particle index, only for inspect_particle
     playback   : vec4f,
 }
 @group(0) @binding(2) var<uniform> u : EntityUpdateUniforms;
@@ -770,6 +771,19 @@ struct Behavior {
     color: vec2f,
 }
 
+fn local_signals(L_in: vec2f, R_in: vec2f, forward: vec2f) -> vec4f {
+    let left = vec2f(forward.y, -forward.x);
+    // Convert L and R to local coordinates.
+    // Ie. decompose each into an axial component and a lateral component.
+    //
+    // WGSL parameters are immutable, so these are locals. Each is computed from
+    // its OWN pre-decomposition value on a single line, exactly as the GLSL
+    // does -- dot(L, left) must see the original L, not the rewritten one.
+    let L = vec2f(dot(L_in, forward), dot(L_in, left));
+    let R = vec2f(dot(R_in, forward), dot(R_in, left));
+    return vec4f(L, R);
+}
+
 // This function determines entity output by plugging sensor values into a noise function called black_box()
 // The calculation is performed twice, once in mirrored coordinates, and the two values are averaged.
 // This keeps entities from displaying clockwise/counterclockwise bias.
@@ -783,14 +797,9 @@ fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32, t
     let forward = safenorm(axis);
     let left = vec2f(forward.y, -forward.x);
 
-    // Convert L and R to local coordinates.
-    // Ie. decompose each into an axial component and a lateral component.
-    //
-    // WGSL parameters are immutable, so these are locals. Each is computed from
-    // its OWN pre-decomposition value on a single line, exactly as the GLSL
-    // does -- dot(L, left) must see the original L, not the rewritten one.
-    let L = vec2f(dot(L_in, forward), dot(L_in, left));
-    let R = vec2f(dot(R_in, forward), dot(R_in, left));
+    let signals = local_signals(L_in, R_in, forward);
+    let L = signals.xy;
+    let R = signals.zw;
 
     // Calculate black box noise values.
     // Note the L/R SWAP in the mirror term, not merely a reflection.
@@ -818,86 +827,25 @@ fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32, t
     return Behavior(force, strafe, color);
 }
 
-// WORKGROUP SIZE 256 -- must match WORKGROUP_SIZE in particleSystem.ts. These
-// live in different files and drifting them under-dispatches silently, leaving
-// a tail of entities frozen; shaders.test.ts asserts they agree.
-@compute @workgroup_size(256)
-fn main(@builtin(global_invocation_id) gid: vec3u) {
-    let index = gid.x * hold_stride();
-    if (index >= arrayLength(&entities)) { return; }
+// One sensing function shared by the physics and the optional observer.
+// The observer never writes a particle, paints a trail or advances a clock.
+struct SensorReading {
+    velocity: vec2f,
+    orientation: vec2f,
+    normal: vec3f,
+    gravity_dir: vec2f,
+    left_offset: vec2f,
+    right_offset: vec2f,
+    angle: f32,
+    distance: f32,
+    signals: vec4f,
+}
 
-    let e = entities[index];
-
+fn sense(index: u32, e: Entity, config: ConfigData) -> SensorReading {
     let fc = frame_count();
-
-    // DEAD PARTICLES COST ONE READ AND A BRANCH, and nothing else. This is the
-    // whole of "only pay for living particles" in the update path: no sensor
-    // taps, no rule derivation, no black box evaluation.
-    //
-    // ABOVE THE CONFIG LOOKUP DELIBERATELY. That line clamps config_index into
-    // range, which would turn a dead particle's -1 into config 0 and run a full
-    // physics step on it -- the particle would be invisible (the renderers cull
-    // it) while still depositing trails and burning a full step's work. The
-    // clamp is right for its own job (a shrunk ConfigBuffer degrades gracefully)
-    // so this test goes above it rather than replacing it.
-    //
-    // A RESET FRAME RESURRECTS IN THE STUDIO, AND ONLY THERE. The studio can
-    // select BC_KILL too, and its particles have no other way back: there is no
-    // brush to respawn them, so without this a kill boundary empties the world
-    // until a page reload. A reset means "start over", which includes the dead,
-    // so on frame 0 they fall through to reset() below like everyone else.
-    //
-    // Sand must NOT be repopulated by that path -- it restores to frame 1
-    // precisely so it never runs, but a stray frame 0 must leave the dead dead.
-    // CONFIG_PER_COHORT is the app switch, as it is for the hazard branch below.
-    if (e_is_dead(e) && !(CONFIG_PER_COHORT && fc == 0)) { return; }
-
-    // Select this entity's config. On a reset frame the entity's stored
-    // config_index is not yet meaningful (nothing has been written), so ask
-    // assign_config_index() directly rather than reading it back.
-    //
-    // The studio re-assigns on EVERY step, not just this one -- see
-    // assign_config_index for why its slot cannot be stored.
-    let config_index = select(e_config_index(e), assign_config_index(index),
-                              fc == 0 || CONFIG_PER_COHORT);
-    let slot = clamp(config_index, 0, world_config_count(u.world) - 1);
-    let config = configs[slot];
-    let base = world_config_count(u.world);
-    let strength = select(0.0, live_tap(e, base), fc != 0);
-    let tap = tap_params(e, base, strength);
-
     let sqrt_world_size = world_sqrt_world_size(u.world);
     let canvas_resolution = canvas_res();
-
-    let cohort = select(get_cohort(index, config, arrayLength(&entities)),
-                        e_col_params(e).y, strength > 0.0);
-    // Hazard Rate == probability each frame that this particle's life ends
-    let hazard_hit = cfg_hazard_rate(config)
-        > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
-
-    // frame_count == 0 signals a simulation reset
-    if (fc == 0) { reset(index, config, cohort); return; }
-
-    // WHAT BECOMES OF A HAZARD HIT DEPENDS ON THE APP. The studio respawns it,
-    // as it always has. Sand KILLS it, exactly as BC_KILL does below: sand has
-    // no respawn -- particles come only from the brush -- and reset() would
-    // bring it back at an initial position under the MASTER's config
-    // (assign_config_index), whatever species it was.
-    //
-    // CONFIG_PER_COHORT is the app switch: off exactly when the pipeline has
-    // lifetimes (`particleSystem.ts`), which is also exactly when the free list
-    // is real. The studio binds a dummy, so it must never reach the push.
-    if (hazard_hit) {
-        if (CONFIG_PER_COHORT) {
-            reset(index, config, cohort);
-        } else {
-            free_list_give(index);
-            entities[index] = make_entity_dead();
-        }
-        return;
-    }
-
-    var pos = e_pos(e);
+    let pos = e_pos(e);
     var vel = e_vel(e);
 
     // THE STALLED-PARTICLE RESCUE.
@@ -1034,8 +982,102 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     ltap *= sensor_scaling;
     rtap *= sensor_scaling;
 
+    return SensorReading(vel, orientation, normal, gravity_dir,
+                         left_sensor_offset, right_sensor_offset,
+                         angle * PI, sample_dist, vec4f(ltap.xy, rtap.xy));
+}
+
+// WORKGROUP SIZE 256 -- must match WORKGROUP_SIZE in particleSystem.ts. These
+// live in different files and drifting them under-dispatches silently, leaving
+// a tail of entities frozen; shaders.test.ts asserts they agree.
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+    let index = gid.x * hold_stride();
+    if (index >= arrayLength(&entities)) { return; }
+
+    let e = entities[index];
+
+    let fc = frame_count();
+
+    // DEAD PARTICLES COST ONE READ AND A BRANCH, and nothing else. This is the
+    // whole of "only pay for living particles" in the update path: no sensor
+    // taps, no rule derivation, no black box evaluation.
+    //
+    // ABOVE THE CONFIG LOOKUP DELIBERATELY. That line clamps config_index into
+    // range, which would turn a dead particle's -1 into config 0 and run a full
+    // physics step on it -- the particle would be invisible (the renderers cull
+    // it) while still depositing trails and burning a full step's work. The
+    // clamp is right for its own job (a shrunk ConfigBuffer degrades gracefully)
+    // so this test goes above it rather than replacing it.
+    //
+    // A RESET FRAME RESURRECTS IN THE STUDIO, AND ONLY THERE. The studio can
+    // select BC_KILL too, and its particles have no other way back: there is no
+    // brush to respawn them, so without this a kill boundary empties the world
+    // until a page reload. A reset means "start over", which includes the dead,
+    // so on frame 0 they fall through to reset() below like everyone else.
+    //
+    // Sand must NOT be repopulated by that path -- it restores to frame 1
+    // precisely so it never runs, but a stray frame 0 must leave the dead dead.
+    // CONFIG_PER_COHORT is the app switch, as it is for the hazard branch below.
+    if (e_is_dead(e) && !(CONFIG_PER_COHORT && fc == 0)) { return; }
+
+    // Select this entity's config. On a reset frame the entity's stored
+    // config_index is not yet meaningful (nothing has been written), so ask
+    // assign_config_index() directly rather than reading it back.
+    //
+    // The studio re-assigns on EVERY step, not just this one -- see
+    // assign_config_index for why its slot cannot be stored.
+    let config_index = select(e_config_index(e), assign_config_index(index),
+                              fc == 0 || CONFIG_PER_COHORT);
+    let slot = clamp(config_index, 0, world_config_count(u.world) - 1);
+    let config = configs[slot];
+    let base = world_config_count(u.world);
+    let strength = select(0.0, live_tap(e, base), fc != 0);
+    let tap = tap_params(e, base, strength);
+
+    let sqrt_world_size = world_sqrt_world_size(u.world);
+    let canvas_resolution = canvas_res();
+
+    let cohort = select(get_cohort(index, config, arrayLength(&entities)),
+                        e_col_params(e).y, strength > 0.0);
+    // Hazard Rate == probability each frame that this particle's life ends
+    let hazard_hit = cfg_hazard_rate(config)
+        > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
+
+    // frame_count == 0 signals a simulation reset
+    if (fc == 0) { reset(index, config, cohort); return; }
+
+    // WHAT BECOMES OF A HAZARD HIT DEPENDS ON THE APP. The studio respawns it,
+    // as it always has. Sand KILLS it, exactly as BC_KILL does below: sand has
+    // no respawn -- particles come only from the brush -- and reset() would
+    // bring it back at an initial position under the MASTER's config
+    // (assign_config_index), whatever species it was.
+    //
+    // CONFIG_PER_COHORT is the app switch: off exactly when the pipeline has
+    // lifetimes (`particleSystem.ts`), which is also exactly when the free list
+    // is real. The studio binds a dummy, so it must never reach the push.
+    if (hazard_hit) {
+        if (CONFIG_PER_COHORT) {
+            reset(index, config, cohort);
+        } else {
+            free_list_give(index);
+            entities[index] = make_entity_dead();
+        }
+        return;
+    }
+
+    var pos = e_pos(e);
+    let reading = sense(index, e, config);
+    var vel = reading.velocity;
+    let spherical = u.world.bounds.w > 0.5;
+    let normal = reading.normal;
+    let gravity_dir = reading.gravity_dir;
+    let trail_weight = cfg_trail_weight(config);
+    let bc = world_boundary_conditions(u.world);
+
     // Compute entity action.
-    let behavior = calculate_entity_behavior(ltap.xy, rtap.xy, orientation, slot, tap, config);
+    let behavior = calculate_entity_behavior(reading.signals.xy, reading.signals.zw,
+                                             reading.orientation, slot, tap, config);
     var force = behavior.force;
     var strafe = behavior.strafe;
     var col_params = behavior.color;
@@ -1290,4 +1332,70 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Commit new entity state to buffers, and lay its trail from there.
     entities[index] = make_entity(pos, vel, e_size(e), slot, col_params);
     if (!coasting) { deposit(index, pos, vel, e_size(e), trail_weight); }
+}
+
+// One thread, dispatched only while inspecting. This entry point alone
+// uses binding 5. It needs neither the free list nor the deposit accumulator.
+// Offsets here mirror decodeInspection() in inspection.ts.
+struct InspectionResult {
+    identity: vec4u,
+    pose: vec4f,
+    normal_angle: vec4f,
+    offsets: vec4f,
+    details: vec4f,
+    signals: vec4f,
+    sums: vec4f,
+    properties: vec4f,
+    coefficients: array<FourierCenter, 10>,
+    contributions: array<vec4f, 10>,
+}
+@group(0) @binding(5) var<storage, read_write> observed: InspectionResult;
+
+@compute @workgroup_size(1)
+fn inspect_particle() {
+    observed.identity = vec4u(0u);
+    let index = bitcast<u32>(u.playback.w);
+    let fc = frame_count();
+    if (index >= arrayLength(&entities) || fc == 0) { return; }
+    let e = entities[index];
+    if (e_is_dead(e)) { return; }
+    let base = world_config_count(u.world);
+    let slot = clamp(select(e_config_index(e), assign_config_index(index), CONFIG_PER_COHORT),
+                     0, base - 1);
+    let config = configs[slot];
+    // A reset has no Fourier evaluation.
+    if (cfg_hazard_rate(config) > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)))) {
+        return;
+    }
+    let strength = live_tap(e, base);
+    let tap = tap_params(e, base, strength);
+    let cohort = select(floor(get_cohort(index, config, arrayLength(&entities))),
+                        tap_identity(e_col_params(e).y), strength > 0.0);
+    let reading = sense(index, e, config);
+    let signals = local_signals(reading.signals.xy, reading.signals.zw, safenorm(reading.orientation));
+    let reflected = vec4f(y_reflect(signals.zw), y_reflect(signals.xy));
+    observed.identity = vec4u(index, u32(fc), u32(slot), 1u);
+    observed.pose = vec4f(e_pos(e), reading.velocity);
+    observed.normal_angle = vec4f(reading.normal, reading.angle);
+    observed.offsets = vec4f(reading.left_offset, reading.right_offset);
+    observed.details = vec4f(reading.distance, cohort, e_col_params(e));
+    observed.signals = signals;
+    observed.properties = vec4f(e_size(e), strength, cfg_sensor_gain(config), 0.0);
+
+    // Preserve the controller's two separate sums before reflecting the
+    // lateral outputs. Each recorded lane also exposes its individual term.
+    let signs = vec4f(1.0, -1.0, 1.0, -1.0);
+    var direct_sum = vec4f(0.0);
+    var mirror_sum = vec4f(0.0);
+    let centers = select(10, 0, fc < 0);
+    for (var i = 0; i < centers; i++) {
+        let c = tap_center(slot, i, tap);
+        let direct = fourier_term(c, i, signals);
+        let mirrored = fourier_term(c, i, reflected);
+        observed.coefficients[i] = c;
+        observed.contributions[i] = direct + signs * mirrored;
+        direct_sum += direct;
+        mirror_sum += mirrored;
+    }
+    observed.sums = direct_sum + signs * mirror_sum;
 }

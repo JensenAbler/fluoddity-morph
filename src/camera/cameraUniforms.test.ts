@@ -177,7 +177,7 @@ test('the appearance table holds one entry per palette slot', () => {
   // The table is indexed by `config_index`, whose range is SLOT_COUNT. A
   // shorter table would read out of bounds for the materials above the cut.
   assert.equal(CAM_BRUSH_SWATCH_COUNT, SLOT_COUNT);
-  assert.equal(CAM_BRUSH_UNIFORM_SIZE, 64 + CAM_BRUSH_SWATCH_COUNT * 16);
+  assert.equal(CAM_BRUSH_UNIFORM_SIZE, 80 + CAM_BRUSH_SWATCH_COUNT * 16);
 });
 
 test('more entries than slots are dropped rather than overflowing', () => {

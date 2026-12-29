@@ -1,3 +1,4 @@
+import type { InspectSnapshot } from '../particleSystem/inspection.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import type { Project } from '../project/project.ts';
 import type { Letter } from './catalog.ts';
@@ -15,6 +16,7 @@ export class LetterPlayer {
   private credit = 0;
   private age = 0;
   private guided?: GuidedPhysics;
+  private lastProbe?: { spherical: boolean; sample: InspectSnapshot & { guided: true } };
   private upload = new Float32Array(0);
   system: ParticleSystem | null = null;
 
@@ -28,6 +30,22 @@ export class LetterPlayer {
   }
   get frameCount(): number { return this.age; }
   get isGuided(): boolean { return !!this.guided; }
+
+  guidedInspection(index: number): (InspectSnapshot & { guided: true }) | null {
+    const g = this.guided;
+    if (!g || !this.system || !this.age) return null;
+    const spherical = this.system.spherical;
+    const cached = this.lastProbe;
+    if (cached && cached.spherical === spherical && cached.sample.index === index) return cached.sample;
+    const decision = g.inspect(index, spherical);
+    if (!decision) return null;
+    const i = index * 8;
+    const sample: InspectSnapshot & { guided: true } = {
+      ...decision, size: this.upload[i+4]!, color: [this.upload[i+6]!, this.upload[i+7]!],
+    };
+    this.lastProbe = { spherical, sample };
+    return sample;
+  }
 
   select(project: Project): void {
     const letter = project.configs.length === 1 ? project.xenolex : undefined;
@@ -100,6 +118,7 @@ export class LetterPlayer {
       system.runFrame(encoder);
       return;
     }
+    this.lastProbe = undefined;
     g.step(steps, system.spherical);
     // Entity layout in common.wgsl. The training grids use a downward Y axis.
     // Signal encodes velocity and a stable highlight for the Studio color wheel.

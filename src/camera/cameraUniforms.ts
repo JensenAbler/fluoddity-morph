@@ -40,7 +40,18 @@ import { GLOBE_RADIUS, type SphereOrbit } from './sphere.ts';
  */
 
 /** The view half of every camera uniform: sizes, pan and zoom. */
+// A temporary projection. Never write this into the user's saved camera.
+export interface InspectionView {
+  readonly center: readonly [number, number]; // in the unzoomed camera's NDC
+  readonly zoom: number;
+  readonly yaw: number;
+  readonly pitch: number;
+  readonly flatten: number;
+  readonly wrap: boolean;
+}
+
 export interface CameraView {
+  readonly inspection?: InspectionView;
   readonly sphere?: Readonly<SphereOrbit>;
   /** The native trail pass keeps its fixed globe rim, including in captures. */
   readonly trailMap?: boolean;
@@ -76,7 +87,7 @@ export const CAMERA_VIEW_UNIFORM_SIZE = 48;
 export const CAM_BRUSH_SWATCH_COUNT = 40;
 
 /**
- * `CamBrushUniforms` -- 704 bytes.
+ * `CamBrushUniforms` -- 720 bytes (including the final inspection vec4).
  *
  *   canvas_res : vec4f  (16)  offset 0
  *   camera     : vec4f  (16)  offset 16
@@ -112,10 +123,10 @@ export const CAM_BRUSH_SWATCH_COUNT = 40;
  * stride the implementation does not use. Declaring `vec4f` makes the shape
  * honest -- and left exactly the room this needed.
  *
- * 704 bytes is comfortably inside the 64KiB minimum guaranteed uniform binding
+ * 720 bytes is comfortably inside the 64KiB minimum guaranteed uniform binding
  * size, so this needs no storage-buffer promotion.
  */
-export const CAM_BRUSH_UNIFORM_SIZE = 64 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const CAM_BRUSH_UNIFORM_SIZE = 80 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /** Where the appearance table starts, in floats. The one place that knows it. */
 const SWATCH_FLOAT_BASE = 16;
@@ -164,9 +175,9 @@ export function writeView(f32: Float32Array, view: CameraView): void {
   // final composition receive the same transform, including during capture.
   const orbit = view.sphere;
   if (orbit?.enabled) {
-    f32[4] = Math.sin(orbit.yaw);
-    f32[5] = Math.cos(orbit.yaw);
-    f32[6] = Math.sin(orbit.pitch);
+    f32[4] = Math.sin(view.inspection?.yaw ?? orbit.yaw);
+    f32[5] = Math.cos(view.inspection?.yaw ?? orbit.yaw);
+    f32[6] = Math.sin(view.inspection?.pitch ?? orbit.pitch);
     // The sign selects a surface without changing the packed buffer size.
     f32[7] = (orbit.toroidal ? -1 : 1) * GLOBE_RADIUS * orbit.zoom;
   }
@@ -175,7 +186,9 @@ export function writeView(f32: Float32Array, view: CameraView): void {
 /** Pack the TRAIL present pass's uniforms. */
 export function packCameraViewUniforms(view: CameraView): ArrayBuffer {
   const buffer = new ArrayBuffer(CAMERA_VIEW_UNIFORM_SIZE);
-  writeView(new Float32Array(buffer), view);
+  const f = new Float32Array(buffer);
+  writeView(f, view);
+  writeInspection(f, 8, view.inspection);
   return buffer;
 }
 
@@ -194,6 +207,10 @@ export function packCameraViewUniforms(view: CameraView): ArrayBuffer {
  * does not depend on the sand modality. The caller passes objects that happen
  * to have these fields.
  */
+function writeInspection(f: Float32Array, base: number, v?: InspectionView): void {
+  if (v) f.set([v.center[0], v.center[1], v.zoom, Number(v.wrap)], base);
+}
+
 export interface SwatchAppearance {
   readonly hue: number;
   readonly saturation: number;
@@ -247,6 +264,7 @@ export function packCamBrushUniforms(
   // zero now that sensitivity is per-slot. Left unwritten rather than reused:
   // if anything is still reading it, zero is a value that visibly does nothing
   // rather than a plausible number from an unrelated setting.
+  writeInspection(f32, SWATCH_FLOAT_BASE + CAM_BRUSH_SWATCH_COUNT * 4, view.inspection);
   f32[8] = SPRITE_SIZE;
   f32[9] = PARTICLE_ALPHA;
   f32[11] = tapClock;

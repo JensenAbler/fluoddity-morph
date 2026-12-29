@@ -171,6 +171,7 @@ export function packEntityUpdateUniforms(
   stride = 1,
   extraStride = 1,
   steps = 1,
+  inspectIndex = 0,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -212,6 +213,8 @@ export function packEntityUpdateUniforms(
   f32[AFTER_WORLD + 20] = stride;
   f32[AFTER_WORLD + 21] = extraStride;
   f32[AFTER_WORLD + 22] = steps;
+  // Only the separate single-thread inspection pass reads this last lane.
+  i32[AFTER_WORLD + 23] = inspectIndex;
 
   return buffer;
 }

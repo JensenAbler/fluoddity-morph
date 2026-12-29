@@ -1,3 +1,5 @@
+import type { InspectSnapshot } from '../../particleSystem/inspection.ts';
+
 export interface GuidedPhysics {
   /** 6,000 packed (x, y, vx, vy) records. Coordinates span -1 to 1 with positive y down. */
   readonly p: Float32Array;
@@ -12,5 +14,7 @@ export interface GuidedPhysics {
   /** Advance at 60 steps per second. Spherical mode uses equal-area
    * coordinates for positions and orthonormal tangent velocities. */
   step(count: number, spherical?: boolean): void;
+  /** Read the next force decision without moving the swarm or drawing randomness. */
+  inspect(index: number, spherical?: boolean): (Omit<InspectSnapshot, 'size' | 'color'> & { guided:true }) | null;
 }
 export function createPhysics(key: string): GuidedPhysics;

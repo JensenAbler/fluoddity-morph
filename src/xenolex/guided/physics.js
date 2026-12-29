@@ -250,13 +250,15 @@ class World{
    }
  }
  random(){let s=this.s;s^=s<<13;s^=s>>>17;s^=s<<5;this.s=s;return (s>>>0)/4294967296}
- step(net,other=net,mix=0,spherical=false){
+ step(net,other=net,mix=0,spherical=false,inspect=-1){
   const globe = spherical ? (sphereGrid ??= new SphereGrid()) : null;
   const a=net.field, b=other.field,h=this.hist,r=this.next,g=this.field,p=this.p,q=this.probe;
   const weights=net.rule,weights2=other.rule;
   if(!this.w)this.w=new Float64Array(80);
   const w=this.w;
   for(let j=0;j<80;j++)w[j]=weights[j]*(1-mix)+weights2[j]*mix;
+  const rule=inspect>=0 ? new F32(w) : null;
+  const terms=inspect>=0 ? new F32(40) : null;
   for(let i=0;i<80;i+=8)w[i+7]=1.2566*(i/8)+w[i+7]*3.14159;
   const gain=this.gain,trails=this.trails,rot=this.spin;
   for(let j=0;j<SZ*2;j+=2){
@@ -287,6 +289,9 @@ class World{
     if(mag<.00005){let a=this.random()*6.2831853;vx=.00005*Math.cos(a);vy=.00005*Math.sin(a);mag=.00005}
     let fx=vx/mag,fy=vy/mag;
     let senseDist=this.distance+(this.random()*2-1)*this.jitter, ang=this.angle;
+    // The RNG stream includes earlier slots, including rescued velocities.
+    // During a probe consume those draws, but never move an earlier particle.
+    if(inspect>=0 && i!==inspect) continue;
     let u=Math.cos(ang)*senseDist,v=Math.sin(ang)*senseDist;
     if(globe){
       const origin = sphereFrame(x,y,globe.origin);
@@ -303,8 +308,25 @@ class World{
       let t=l0*w[j]+l1*w[j+1]+r0*w[j+2]+r1*w[j+3];
       let m=r0*w[j]-r1*w[j+1]+l0*w[j+2]-l1*w[j+3];
       let o=w[j+7];
-      ax+=w[j+4]*(Math.sin(t+o)+Math.sin(m+o));
-      ay+=w[j+5]*(Math.cos(t+.7*o)-Math.cos(m+.7*o));
+      const tx=w[j+4]*(Math.sin(t+o)+Math.sin(m+o));
+      const ty=w[j+5]*(Math.cos(t+.7*o)-Math.cos(m+.7*o));
+      ax+=tx; ay+=ty;
+      if(terms){terms[j/2]=tx;terms[j/2+1]=ty;}
+    }
+    if(terms){
+      // Reflect all world vectors exactly as LetterPlayer does for rendering.
+      // Local projections stay in their actual controller order. Guided has
+      // only two force outputs. Its two unused strafe slots are padding.
+      const n=globe?.origin;
+      return {
+        guided:true, index:i, frame:this.frame, slot:0, cohort:0,
+        pos:[x,-y], vel:[vx,-vy], normal:n ? [n.nx,-n.ny,n.nz] : [0,0,1],
+        angle:ang, distance:senseDist, gain:1, tapStrength:0,
+        leftOffset:[u*fx+v*fy,-u*fy+v*fx],
+        rightOffset:[u*fx-v*fy,-u*fy-v*fx],
+        inputs:new F32([l0,l1,r0,r1]), rule, terms,
+        outputs:new F32([ax,ay,0,0]),
+      };
     }
     let f=this.force*(1+this.spread*(this.tag[i]*2-1));
     vx=this.drag*vx+f*(ax*fx+ay*fy);
@@ -340,24 +362,42 @@ export function createPhysics(key) {
     pending = next === to.key ? null : network(next);
   }
 
-  function advance(spherical) {
-    if (pending && bake(pending, 6).filled === SZ) {
-      // An interrupted blend starts from the actual in-flight field and rule.
-      const t = amount();
-      from = elapsed >= DURATION ? to : {
+  let scratch;
+  function advance(spherical, inspect = -1) {
+    // Evaluate the very next decision at the currently displayed position.
+    // Use separate writable buffers and RNG state. The history, density and
+    // particle records are read only up to the early return inside World.step.
+    const probing = inspect >= 0;
+    const state = probing ? (scratch ??= new World(0)) : world;
+    if (probing) {
+      state.s = world.s; state.n = world.n; state.frame = world.frame;
+      state.p = world.p; state.hist = world.hist; state.rho = world.rho;
+    }
+    let source = from, target = to, m = amount();
+    // A newly baked glyph enters with weight zero. A probe can anticipate
+    // that handoff without baking, consuming a row, or changing the blend.
+    if (pending && (probing ? pending.filled + 6*W >= SZ : bake(pending, 6).filled === SZ)) {
+      const t = m;
+      source = elapsed >= DURATION ? to : {
         field: from.field.map((v,i) => lerp(v,to.field[i],t)),
         rule: from.rule.map((v,i) => lerp(v,to.rule[i],t)),
         ramp: from.ramp.map((v,i) => lerp(v,to.ramp[i],t)),
       };
-      to = pending;
-      pending = null;
-      elapsed = 0;
+      m = 0;
+      target = pending;
+      if (!probing) {
+        from = source;
+        to = pending;
+        pending = null;
+        elapsed = 0;
+      }
     }
-    const m = amount(), release = 4*m*(1-m);
-    world.gain = 1 - .58*release;
-    world.trails = settings.trails + .18*release;
-    world.pressure = settings.pressure + .38*release;
-    world.step(from, to, m, spherical);
+    const release = 4*m*(1-m);
+    state.gain = 1 - .58*release;
+    state.trails = settings.trails + .18*release;
+    state.pressure = settings.pressure + .38*release;
+    const snapshot = state.step(source, target, m, spherical, inspect);
+    if (probing) return snapshot;
     if (++elapsed === DURATION) from = to;
   }
 
@@ -371,6 +411,10 @@ export function createPhysics(key) {
       return palette;
     },
     setKey,
+    inspect(index, spherical=false) {
+      if (!Number.isInteger(index) || index < 0 || index >= COUNT) return null;
+      return advance(spherical, index);
+    },
     reset() {
       if (pending) to = bake(pending);
       pending = null;

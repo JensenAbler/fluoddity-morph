@@ -33,6 +33,7 @@ import {
 } from './config/urlOptions.ts';
 import { PREFS, settingFor } from './ui/settingsSpec.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
+import { createInspector } from './inspector.ts';
 import { Soundscape } from './sound/soundscape.ts';
 import { bindSoundRecovery } from './ui/immersive.ts';
 import { Webcam } from './webcam/webcam.ts';
@@ -888,6 +889,7 @@ async function start(): Promise<void> {
   // constants and arithmetic, with no mediabunny and no GPU behind it, so it
   // costs a few hundred bytes and none of what the lazy loading is protecting.
   let lastTime = performance.now();
+  const inspector = panel ? createInspector(orchestrator,canvas) : null;
   let firstFrame = true;
   let frameMs = 0;
   // Smoothed like frameMs: a raw per-frame delta is too noisy to read.
@@ -1134,6 +1136,7 @@ async function start(): Promise<void> {
     // cannot disagree about where the mouse was -- which is the whole reason
     // `InputState` is rebuilt per frame rather than polled.
     const frameInput = input.tracker.freeze(dt);
+    inspector?.beforeFrame(dt);
 
     const tOrchestrator = performance.now();
     orchestrator.frame(frameInput);
@@ -1169,6 +1172,7 @@ async function start(): Promise<void> {
     // that readout print this frame's `Status` instead -- a silent wrong answer
     // in the one surface that exists for diagnosing wrong answers.
     const frameStatus = orchestrator.status();
+    inspector?.update(frameStatus, Boolean(panel?.splashVisible) || Boolean(panel?.hidden && !document.body.classList.contains('fm-immersive')));
     const recording = recorder !== null;
 
     if (!recording && !frameStatus.paused) {

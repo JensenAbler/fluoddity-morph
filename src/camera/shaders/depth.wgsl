@@ -166,7 +166,7 @@ fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     // Conserve its energy when expanding the footprint in the glow pass.
     let natural = e_size(e) * 1.05;
     let footprint = max(natural, half_px * 1.7);
-    var size = footprint * dots.lens.x;
+    var size = footprint * dots.lens.x / pow(max(1.0,u.inspection.z), 0.75);
     let ratio = natural / footprint;
     var energy = select(max(0.1, ratio * ratio), 1.0, dots.lens.z > 0.5);
     if (u.flags.w > 0.0) {
@@ -181,6 +181,10 @@ fn vs_dots(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     }
     out.local = 2.0 * strip_corner(vertex) - 1.0;
     out.clip = vec4f((pos.xy + size * out.local) * scale, z, w);
+    if (u.inspection.z > 0.0) {
+        out.clip = vec4f((out.clip.xy - w * u.inspection.xy) * u.inspection.z, z, w);
+        energy *= min(3.0, sqrt(u.inspection.z));
+    }
     let light = 0.21 + 0.90 * smoothstep(-1.2, 1.0, pos.z);
     out.color = rgb * light * energy;
     return out;

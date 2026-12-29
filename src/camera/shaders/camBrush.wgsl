@@ -59,6 +59,7 @@ struct CamBrushUniforms {
     // and left exactly the room the two coefficients needed when appearance
     // became per-config: all four lanes are data now.
     swatches   : array<vec4f, 40>,
+    inspection : vec4f, // center.xy, magnification (0 = off), wrap
 }
 
 @group(0) @binding(0) var<uniform> u : CamBrushUniforms;
@@ -199,7 +200,7 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
 
     let entity_pos = e_pos(e);
     let entity_vel = e_vel(e);
-    let size = e_size(e) * u.sprite.x;
+    let size = e_size(e) * u.sprite.x / pow(max(1.0,u.inspection.z), 0.72);
 
     // STRIP ORDER -- (-,-) (+,-) (-,+) (+,+) -- not the fan order of
     // cam_brush.vert:46-54. TRIANGLE_FAN is not a WebGPU topology, and a strip
@@ -267,6 +268,17 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
     if (u.flags.w > 0.0) {
         let weight = draw_weight(instance_id);
         out.light *= weight.x * weight.y;
+    }
+    if (u.inspection.z > 0.0) {
+        var delta = out.clip.xy - u.inspection.xy;
+        if (u.inspection.w > 0.0) {
+            let period = 2.0 * u.camera.z * letterbox_scale(u.canvas_res.xy, u.canvas_res.zw);
+            let center = world_to_screen_ndc(entity_pos, u.canvas_res.xy, u.canvas_res.zw,
+                                             u.camera.xy, u.camera.z);
+            delta -= period * round((center - u.inspection.xy) / period);
+        }
+        out.clip = vec4f(delta * u.inspection.z, 0.0, 1.0);
+        out.light *= min(4.0, sqrt(u.inspection.z));
     }
     out.uv = corner;
     out.pos_vel = vec4f(entity_pos, entity_vel);

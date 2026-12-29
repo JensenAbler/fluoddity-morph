@@ -85,6 +85,8 @@ import type { ArchiveTag } from '../archive/delta.ts';
 import { LetterPlayer } from '../xenolex/player.ts';
 import { readLetter, letterNotes, XENOLEX } from '../xenolex/catalog.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
+import type { InspectionView } from '../camera/cameraUniforms.ts';
+import { InspectionClock } from '../inspectLens.ts';
 import { afterTimedSubmit, beginTimedFrame, resolveTimedFrame } from '../gpu/passTimer.ts';
 // TYPE-ONLY. `recorder.ts` reaches mediabunny through a dynamic `import()`, and
 // a value import here would pull the whole encoder into the main bundle for
@@ -552,6 +554,29 @@ export class Orchestrator implements CommandBus {
    * being able to paint into it -- or to clear it.
    */
   private paused = false;
+  private inspectionProgress = 0;
+  private readonly inspectionClock = new InspectionClock();
+  private automationGeneration = 0;
+
+  get inspectedSystem(): ParticleSystem { return this.letters.system ?? this.system; }
+  get guidedInspection(): boolean { return this.letters.isGuided; }
+  get inspectionWrap(): boolean { return this.project.world.boundaryConditions === BC.WRAP; }
+  get inspectionCount(): number { return this.letters.system ? this.letters.entityCount : this.system.entityCount; }
+  inspectionReading(index: number) {
+    if (this.letters.isGuided) return this.letters.guidedInspection(index);
+    const sample = this.inspectedSystem.inspection;
+    return sample?.index === index ? sample : null;
+  }
+  inspectionRange(slot: number): number {
+    const c = this.project.configs[slot] ?? this.project.configs[0]!;
+    return .005 * (Math.abs(c.sensorDistance) + 5 * Math.abs(c.sensorDistanceJitter))
+      / this.inspectedSystem.sqrtWorldSize;
+  }
+  setInspection(view: InspectionView | undefined, amount: number): void {
+    if (view || this.camera.inspection) this.settledView = null;
+    this.camera.inspection = view;
+    this.inspectionProgress = amount;
+  }
 
   /**
    * Set on the frame a pause is requested, consumed by the next `frame()`.
@@ -949,7 +974,7 @@ export class Orchestrator implements CommandBus {
     void orchestrator
       .initPool()
       .then(() => {
-        if (opts.autoEvolve === true && !orchestrator.project.xenolex && !orchestrator.configBusy) orchestrator.dispatch({ kind: 'evolveStart' });
+        if (orchestrator.automationGeneration === 0 && opts.autoEvolve === true && !orchestrator.project.xenolex && !orchestrator.configBusy) orchestrator.dispatch({ kind: 'evolveStart' });
       })
       .catch((err: unknown) => console.warn('The attractor pool did not load:', err));
     // No camera is applied from the startup preset -- the view starts where the
@@ -1043,6 +1068,15 @@ export class Orchestrator implements CommandBus {
 
     // 2. Translate this frame's input into whatever the ACTIVE TOOL means.
     this.applyCanvasInput(input);
+    // Inspect is a temporary time scale. Keep the integration step and
+    // saved performance settings intact. The camera still renders each rAF.
+    const zooming = this.inspectionProgress > 0 && !this.recorder;
+    const baseDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+    const normal = zooming && !this.letters.system ? this.frameSchedule().steps : 1;
+    const allowance = this.inspectionClock.schedule(normal, zooming ? this.inspectionProgress : 0, baseDt);
+    const simDt = baseDt * (this.letters.system && zooming
+      ? Math.pow(4 / (this.letters.isGuided ? 60 : 30), this.inspectionProgress)
+      : this.inspectionClock.rate);
 
     // 2b. THE MORPH PLAYHEAD. Before the physics so this frame's steps run on
     // the blended state. Frozen while paused -- a paused frame is a still, and
@@ -1050,14 +1084,14 @@ export class Orchestrator implements CommandBus {
     // is recording, time advances by exactly one recorded frame, so a 10 s
     // transition is 10 s of FOOTAGE however slowly the export renders.
     if (this.morph.playing && !this.paused) {
-      const dt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+      const dt = simDt;
       const next = this.morph.advance(dt);
       if (next !== null && next !== this.project) this.setProject(next);
     }
     // MOTION PLAYS EVOLVE (Camera tab): with a motion mapping and the option
     // on, Evolve's clock runs only while the camera sees motion -- a still room
     // holds the evolution where it is. Null = motion is not in charge.
-    const frameDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+    const frameDt = simDt;
     this.playbackHold.advance(frameDt, Math.max(1, Math.trunc(this.prefs.physicsSteps)),
       !this.paused && this.recorder === null && !this.letters.system, input.dt);
     if (!this.paused) this.camera.state.sphere.advance(frameDt);
@@ -1095,7 +1129,7 @@ export class Orchestrator implements CommandBus {
       if (next !== null) this.setProject(next);
     }
     if (this.drift.running && !this.paused) {
-      const dt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+      const dt = simDt;
       const sel = this.project.selected;
       const configs = this.project.configs.map((c, i) =>
         i === sel ? { ...c, mutationScale: c.mutationScale + this.drift.rate * dt } : c,
@@ -1112,7 +1146,7 @@ export class Orchestrator implements CommandBus {
       this.hueAnchor.observe(this.temperatureProbe.value);
     }
     if (!this.paused) {
-      const dt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
+      const dt = simDt;
       const c0 = this.project.configs[0];
       // The neural planner has already shaped the rule and hue for the whole
       // crossing. Leave the other modes' live corrections independent.
@@ -1185,7 +1219,13 @@ export class Orchestrator implements CommandBus {
     // Switch in place. The same buffers now hold chart positions and local
     // tangent components, so particle identities, trails and age survive.
     visible.spherical = this.camera.state.sphere.spherical;
-    const { steps, schedule, settling } = this.frameSchedule();
+    const budget = this.frameSchedule();
+    const settling = budget.settling && !zooming;
+    const limited = zooming && !letterSystem;
+    const steps = limited ? Math.max(1, allowance) : budget.steps;
+    const schedule = limited ? blurSchedule(steps, 1) : budget.schedule;
+    const resting = limited && allowance === 0;
+    if (zooming) this.pauseSettlePending = false;
     this.system.physicsSteps = steps;
     // COASTING (Nov 16): a particle whose push vanishes glides to rest instead
     // of stopping dead. 0.9975 per sub-step: at 30 steps a frame and 60 fps,
@@ -1274,7 +1314,7 @@ export class Orchestrator implements CommandBus {
     // paused frame could ever hold its settled still.
     const fieldEdited = this.pendingStroke !== null || this.clearFieldPending.size > 0;
     const holdingSettled =
-      !letterSystem && this.paused &&
+      !letterSystem && this.paused && !this.camera.inspection &&
       !settling &&
       !fieldEdited &&
       !this.camera.state.sphere.enabled &&
@@ -1386,7 +1426,7 @@ export class Orchestrator implements CommandBus {
       // is not merely wasteful but impossible: the physics it depicts was
       // advanced past during the settle, so the only copy of that moment is the
       // texture itself. Leaving the accumulator untouched IS the hold.
-    } else if (this.paused && !settling) {
+    } else if (resting || (this.paused && !settling)) {
       // STILL ONE RENDER when paused: the camera has to draw the frozen state,
       // or the screen would go black. `runFrame` is what is skipped, not the
       // render (`orchestrator.py:318-322`).
@@ -1574,9 +1614,11 @@ export class Orchestrator implements CommandBus {
 
     // Both the display and the recording have now sampled the same wave.
     this.assembler.ripples.advance(frameDt);
+    if (!this.letters.isGuided && visible.inspectIndex !== null) visible.recordInspection(encoder);
     resolveTimedFrame(encoder);
     this.device.queue.submit([encoder.finish()]);
     afterTimedSubmit();
+    if (!this.letters.isGuided && visible.inspectIndex !== null) visible.beginInspectionReadback();
     this.temperatureProbe.afterSubmit(performance.now());
     this.gathered?.afterSubmit();
     if (snapshot) this.birthTrail?.afterSubmit();
@@ -2726,6 +2768,7 @@ export class Orchestrator implements CommandBus {
 
   /** Stop evolve and morph playback, saying so if either was running. */
   private stopAutomation(): void {
+    this.automationGeneration++;
     const was = this.evolver.running
       ? 'Evolve'
       : this.morph.playing
@@ -3139,7 +3182,7 @@ export class Orchestrator implements CommandBus {
         // to run. A pause-then-resume inside a single frame must not leave the
         // flag armed, or the next pause -- whenever it came -- would be the one
         // that spent the extra physics.
-        this.pauseSettlePending = this.paused;
+        this.pauseSettlePending = this.paused && !this.camera.inspection;
         // Resuming also drops any still being held, so the next frame renders
         // live motion rather than holding a picture of a simulation that is
         // running again. Pausing leaves it null for the settle frame to set.
@@ -3744,11 +3787,12 @@ export class Orchestrator implements CommandBus {
         this.drift.running = false;
         // From what is on screen, baked, so the first moves start where you are.
         const from = this.project;
+        const generation = ++this.automationGeneration;
         void this.bakeAttractor(from)
           .catch(() => from)
           .then((baked) => {
             if (this.project !== from && this.project.xenolex) return;
-            if (!this.evolver.start(baked)) return;
+            if (generation !== this.automationGeneration || !this.evolver.start(baked)) return;
             this.notify(`Evolving -- becoming ${this.evolver.view().focusName}`);
             this.telemetry.event('evolveStart', { settings: { ...this.evolver.settings } });
             if (command.restart === true) {
@@ -3759,6 +3803,7 @@ export class Orchestrator implements CommandBus {
         return;
       }
       case 'evolveStop':
+        this.automationGeneration++;
         if (this.evolver.running) this.telemetry.event('evolveStop');
         this.evolver.stop();
         return;
