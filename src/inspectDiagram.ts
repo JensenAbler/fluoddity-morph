@@ -71,7 +71,7 @@ const guidedNodes = [
   {x: -.917, y: .072, color: coral},
 ];
 
-function describe(sample: Signals, id: number): Pick<InspectHit, 'label' | 'value'> {
+export function describe(sample: Signals, id: number): Pick<InspectHit, 'label' | 'value'> {
   if (id < 4) return {label: inputs[id]!, value: signed(sample.inputs[id]!)};
   if (id < 14) {
     const k = (id - 4) * 4;

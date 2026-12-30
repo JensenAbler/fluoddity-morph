@@ -141,6 +141,12 @@ export class Camera {
   readonly state: CameraState;
   inspection?: CameraView['inspection'];
 
+  /** Use the actual displayed projection and depth uniforms at pointer time. */
+  inspectionBindings(texture: GPUTextureView) {
+    return { brush: this.camBrushUniforms, dots: this.dotUniforms, texture,
+      sampler: this.canvasSampler, moduleSource: camBrushSource };
+  }
+
   /**
    * The format the camera renders into: the HDR target's, not the swap chain's.
    * Everything the Camera emits is LINEAR HDR -- the tone curve belongs to the

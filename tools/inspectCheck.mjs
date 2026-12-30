@@ -17,7 +17,7 @@ async function check(mode) {
     if(t.includes('All pipelines built'))console.log(t);
     if(m.type()==='error'||/validation error|invalid shader|error while parsing/i.test(t))report(t);
   });
-  const path='?nocalibrate&nosplash&noevolve&nocamera&'+mode;
+  const path='?nocalibrate&nosplash&noevolve&nocamera&'+(mode==='trail'?'camera=trail':mode);
   await page.addInitScript(()=>{localStorage.setItem('fluoddity.preferences', JSON.stringify({worldSize:.012,physicsSteps:1}));});
   // Keep synthetic smoke tests out of the live feedback log.
   await page.route('**/api/log*',route=>route.fulfill({status:204}));
@@ -37,12 +37,54 @@ async function check(mode) {
     console.log('Before zoom',await page.locator('#app').boundingBox());
     await page.waitForFunction(f=>document.querySelector('#particle-inspect').dataset.frame!==f,start);
     console.log(mode,await values(),await frame(),await ui.getAttribute('data-zoom'));
+    const timing=await ui.evaluate(async el=>{
+      const samples=[];
+      for(let i=0;i<12;i++){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        samples.push([Number(el.dataset.frame),Number(el.dataset.fraction)]);
+      }
+      return samples;
+    });
+    console.log('Playback',timing);
+    assert.ok(timing.some(([tick,t],i)=> i>0 && tick===timing[i-1][0] && t>timing[i-1][1] && t<1));
     await ui.getByRole('button',{name:'Pause',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#particle-inspect [aria-label="Play"]'));
     await capture('on');
     console.log('Surface',await page.locator('#app').evaluate(c=>[getComputedStyle(c).background, c.width,c.height]));
     await ui.getByRole('button',{name:'Hide neural network'}).click();
     await page.waitForFunction(()=>document.querySelector('#particle-inspect')?.dataset.nodes==='0');
+    const old=await ui.getAttribute('data-particle');
+    const still=await ui.getAttribute('data-fraction');
+    // Locate a luminous region well away from the current marker and controls.
+    const screen=await page.screenshot({type:'png'});
+    const [x,y]=await page.evaluate(async encoded=>{
+      const img=new Image();
+      img.src='data:image/png;base64,'+encoded;
+      await img.decode();
+      const c=document.createElement('canvas');
+      c.width=img.width; c.height=img.height;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(img,0,0);
+      const {data}=ctx.getImageData(0,0,c.width,c.height);
+      let best=-1,point;
+      for(let y=96;y<c.height-198;y++) for(let x=24;x<c.width-24;x++){
+        if(Math.hypot(x-c.width/2,y-c.height/2+55)<98) continue;
+        const k=4*(x+y*c.width);
+        const value=data[k]+data[k+1]+data[k+2];
+        if(value>best){point=[x,y];best=value;}
+      }
+      return point;
+    },screen.toString('base64'));
+    assert.equal(await ui.getAttribute('data-fraction'),still);
+    console.log('Tap at',x,y,'from',old);
+    if(phone)await page.touchscreen.tap(x,y);else await page.mouse.click(x,y);
+    await page.waitForFunction(last=>document.querySelector('#particle-inspect').dataset.particle!==last,old,{timeout:12000});
+    const glide=Number(await ui.getAttribute('data-glide'));
+    assert.ok(glide>0 && glide<1,'first glide frame '+glide);
+    await page.waitForFunction(()=>document.querySelector('#particle-inspect').dataset.glide==='1.000');
+    console.log('Followed',await ui.getAttribute('data-particle'),'via',glide);
+    assert.equal(await ui.getAttribute('data-fraction'),still);
+    await capture('follow');
     await ui.getByRole('button',{name:'Show neural network'}).click();
     await monitor();
     const first=await ui.getAttribute('data-particle');

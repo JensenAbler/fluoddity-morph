@@ -88,13 +88,15 @@ export function pickVisible(scene:Scene, candidates:readonly {index:number,pos:V
 export class InspectionClock {
   private credit=0;
   rate=1;
-  schedule(normalSteps:number, progress:number, dt:number):number {
+  get fraction():number { return this.credit; }
+  schedule(normalSteps:number, progress:number, dt:number, paused=false):number {
     if (progress<=0) { this.credit=0; this.rate=1; return normalSteps; }
-    const goal=Math.max(.001,Math.min(.25,4*dt))/normalSteps;
+    if (paused || !(dt>0)) return 0;
+    const goal=Math.min(.25,4*dt)/normalSteps;
     this.rate=goal**progress;
     this.credit+=normalSteps*this.rate;
     const steps=Math.floor(this.credit+1e-8);
-    this.credit-=steps;
+    this.credit=Math.max(0,this.credit-steps);
     return steps;
   }
 }
@@ -102,13 +104,29 @@ export class InspectionClock {
 export class FollowLens {
   private yawOffset=0;
   private maxPower=0;
-  private heading=0;
   private lastPoint:Vec2|null=null;
   private drift:Vec2=[0,0];
+  private lastCenter:Vec2|null=null;
+  private slide?:{
+    from:InspectionView, duration:number, elapsed:number, turn:number, offset:Vec2
+  };
+
+  // Start again at the view actually displayed, including a partially
+  // completed glide. The camera's inspection phase (and time scale) stays put.
+  retarget(view:InspectionView,reduced:boolean):void {
+    this.slide={from:view,duration:reduced?.12:.72,elapsed:0,turn:0,offset:[0,0]};
+    this.lastCenter=view.center;
+    this.lastPoint=null;
+    this.drift=[0,0];
+    this.maxPower=0;
+  }
 
   frame(scene:Scene,p:Reading,t:number,reach:number,dt:number):
-      {view:InspectionView, diagram:InspectDiagramData} {
+      {view:InspectionView, diagram:InspectDiagramData, handover:number} {
     const {state,canvas,viewport:[w,h]}=scene, orbit=state.sphere;
+    const slide=this.slide;
+    const handover=slide && t>0 ? smooth((slide.elapsed+=dt)/slide.duration) : 1;
+    if(handover===1) this.slide=undefined;
     const uv=worldToUv(p.pos,canvas);
     const n=orbit.spherical?normalAt(uv):undefined;
     let yaw=orbit.yaw,pitch=orbit.pitch;
@@ -121,7 +139,7 @@ export class FollowLens {
       yaw+=this.yawOffset*t;
       pitch=mix(pitch,goal,t);
     }
-    const [px,py]=project(scene,p.pos,yaw,pitch,n);
+    let [px,py]=project(scene,p.pos,yaw,pitch,n);
     const displacement=([dx,dy]:Vec2):Vec2=>{
       const q:Vec2=[p.pos[0]+dx,p.pos[1]+dy];
       const tip=project(scene,q,yaw,pitch,n?sphereStep(n,[dx,dy]):undefined);
@@ -129,10 +147,9 @@ export class FollowLens {
     };
     const [vx,vy]=unit(p.vel[0],p.vel[1]);
     const eps=.0001, side=p.guided?-1:1;
-    const f=displacement([vx*eps,vy*eps]);
-    const l=displacement([vy*eps*side,-vx*eps*side]);
+    let f=displacement([vx*eps,vy*eps]);
+    let l=displacement([vy*eps*side,-vx*eps*side]);
     const axis=Math.atan2(f[1],f[0]);
-    this.heading=axis;
     const compact=h<=550 && w>h;
     const top=compact?72:92, bottom=compact?88:206;
     const available=Math.max(112,h-top-bottom);
@@ -142,7 +159,7 @@ export class FollowLens {
     const target=clamp(span*.34/(Math.max(.00001,reach)*Math.max(Math.hypot(...f),Math.hypot(...l))/eps),1.4,125);
     if (!this.maxPower) this.maxPower=target;
     this.maxPower=mix(this.maxPower,target,1-Math.exp(-dt*3));
-    const zoom=this.maxPower**t;
+    const zoom=slide ? Math.exp(mix(Math.log(slide.from.zoom),t*Math.log(this.maxPower),handover)) : this.maxPower**t;
     const box=letterboxScale(canvas,[w,h]);
     const wrap=scene.wrap && !orbit.enabled && Math.min(...box)*zoom*state.zoom>1.5;
     // A small amount of lag preserves the motion of the tracked particle.
@@ -161,9 +178,40 @@ export class FollowLens {
     // when the particle turns across the short dimension of the display.
     const sideRoom=clamp(.58*span-w/2,0,.08*span);
     const verticalRoom=clamp(.58*span-available/2,0,.08*span);
-    const x=w/2+px*(1-t)*w/2+(dx+sideRoom*Math.cos(axis))*t;
-    const y=h/2-py*(1-t)*h/2+(dy+(top-bottom)/2+verticalRoom*Math.sin(axis))*t;
-    const center:Vec2=[px-(x*2/w-1)/zoom,py-(1-y*2/h)/zoom];
+    let x=w/2+px*(1-t)*w/2+(dx+sideRoom*Math.cos(axis))*t;
+    let y=h/2-py*(1-t)*h/2+(dy+(top-bottom)/2+verticalRoom*Math.sin(axis))*t;
+    let flatten=smooth(t/.69);
+    const period=(i:0|1)=>2*state.zoom*box[i];
+    // Choose the image nearest the previous one, exactly one map apart.
+    const unwrap=(v:number,prev:number,i:0|1)=>v-period(i)*Math.round((v-prev)/period(i));
+    if(slide && handover<1) {
+      // Interpolate the screen point, then solve for the camera center.
+      // Interpolating only yaw and pitch can send the selected particle off
+      // screen midway across a curved surface at high magnification.
+      const a=slide.from;
+      const start=project(scene,p.pos,a.yaw,a.pitch,n);
+      const delta=(i:0|1)=>{
+        const d=start[i]-a.center[i];
+        return a.wrap ? unwrap(d,slide.offset[i],i) : d;
+      };
+      slide.offset=[delta(0),delta(1)];
+      x=mix(w/2*(1+slide.offset[0]*a.zoom),x,handover);
+      y=mix(h/2*(1-slide.offset[1]*a.zoom),y,handover);
+      flatten=mix(a.flatten,flatten,handover);
+      if(orbit.enabled) {
+        const angle=yaw-a.yaw-slide.turn;
+        slide.turn+=Math.atan2(Math.sin(angle),Math.cos(angle));
+        yaw=a.yaw+handover*slide.turn;
+        pitch=mix(a.pitch,pitch,handover);
+        [px,py]=project(scene,p.pos,yaw,pitch,n);
+        f=displacement([vx*eps,vy*eps]);
+        l=displacement([vy*eps*side,-vx*eps*side]);
+      }
+    }
+    let center:Vec2=[px-(x*2/w-1)/zoom,py-(1-y*2/h)/zoom];
+    const prior=this.lastCenter;
+    if(wrap && prior) center=[unwrap(center[0],prior[0],0),unwrap(center[1],prior[1],1)];
+    this.lastCenter=center;
     const sensor=(off:Vec2):Vec2=>{
       const d=displacement(off);
       return [x+zoom*d[0],y+zoom*d[1]];
@@ -172,8 +220,8 @@ export class FollowLens {
       const u=p.inputs[i]!, v=p.inputs[i+1]!;
       return [u*f[0]+v*l[0],u*f[1]+v*l[1]];
     };
-    return {view:{center,zoom,yaw,pitch,flatten:smooth(t/.69),wrap},
-      diagram:{x,y,heading:this.heading,size:span*.50,left:sensor(p.leftOffset),right:sensor(p.rightOffset),
+    return {handover,view:{center,zoom,yaw,pitch,flatten,wrap},
+      diagram:{x,y,heading:Math.atan2(f[1],f[0]),size:span*.50,left:sensor(p.leftOffset),right:sensor(p.rightOffset),
         leftFlow:flow(0),rightFlow:flow(2),flipped:f[0]*l[1]-f[1]*l[0]>0,sample:p}};
   }
 }

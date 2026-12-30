@@ -86,7 +86,9 @@ import { LetterPlayer } from '../xenolex/player.ts';
 import { readLetter, letterNotes, XENOLEX } from '../xenolex/catalog.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import type { InspectionView } from '../camera/cameraUniforms.ts';
-import { InspectionClock } from '../inspectLens.ts';
+import { InspectionClock, type Scene } from '../inspectLens.ts';
+import { InspectPlayback } from '../camera/inspectPlayback.ts';
+import { pickInspected } from '../inspectPick.ts';
 import { afterTimedSubmit, beginTimedFrame, resolveTimedFrame } from '../gpu/passTimer.ts';
 // TYPE-ONLY. `recorder.ts` reaches mediabunny through a dynamic `import()`, and
 // a value import here would pull the whole encoder into the main bundle for
@@ -556,6 +558,26 @@ export class Orchestrator implements CommandBus {
   private paused = false;
   private inspectionProgress = 0;
   private readonly inspectionClock = new InspectionClock();
+  private playback?: InspectPlayback;
+  private displayedField?: GPUTextureView;
+
+  get inspectionStep(): number {
+    return this.letters.system ? this.letters.frameCount : this.system.frameCount;
+  }
+  get inspectionFraction(): number {
+    const credit = this.letters.system ? this.letters.fraction : this.inspectionClock.fraction;
+    return this.playback?.fraction(this.inspectionStep, credit) ?? 1;
+  }
+  async earlierInspectionPose(index: number) {
+    return this.playback?.earlierPose(index, this.inspectionStep) ?? null;
+  }
+  async pickInspection(scene: Scene, point: readonly [number, number], radius: number): Promise<number|null> {
+    const frame = this.playback, view = this.camera.inspection;
+    if (!view || !frame || !this.displayedField ||
+        frame.source !== this.inspectedSystem.entityBufferForRendering()) return null;
+    return pickInspected(this.device, frame.displayed, frame.count, scene, view, point, radius,
+      this.camera.inspectionBindings(this.displayedField));
+  }
   private automationGeneration = 0;
 
   get inspectedSystem(): ParticleSystem { return this.letters.system ?? this.system; }
@@ -1073,7 +1095,10 @@ export class Orchestrator implements CommandBus {
     const zooming = this.inspectionProgress > 0 && !this.recorder;
     const baseDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
     const normal = zooming && !this.letters.system ? this.frameSchedule().steps : 1;
-    const allowance = this.inspectionClock.schedule(normal, zooming ? this.inspectionProgress : 0, baseDt);
+    // The lens and the GPU draw the same fraction of the last completed pair.
+    // Schedule the NEXT frame only after capturing this frame's fraction.
+    const fraction = this.inspectionFraction;
+    const allowance = this.inspectionClock.schedule(normal, zooming ? this.inspectionProgress : 0, baseDt, this.paused);
     const simDt = baseDt * (this.letters.system && zooming
       ? Math.pow(4 / (this.letters.isGuided ? 60 : 30), this.inspectionProgress)
       : this.inspectionClock.rate);
@@ -1415,7 +1440,30 @@ export class Orchestrator implements CommandBus {
       drawSize: this.prefs.drawSize,
     });
 
-    if (letterSystem) {
+    if (this.playback && (!zooming || this.playback.source !== frameState.entities ||
+        this.playback.count !== frameState.entityCount)) {
+      this.playback.destroy();
+      this.playback = undefined;
+      this.displayedField = undefined;
+    }
+    if (zooming && frameState.entityCount > 0) {
+      const playback = this.playback ??= new InspectPlayback(this.device,frameState);
+      const geometry = visible.spherical ? 2 : this.inspectionWrap || this.camera.state.sphere.toroidal ? 1 : 0;
+      const trail = this.showingTrailMap ? visible.previousCanvasTexture() : null;
+      const display = playback.sample(encoder,frameState,fraction,geometry,trail);
+      this.displayedField = display.canvas;
+      this.camera.render(encoder,display);
+      // Draw before advancing. The next sensor probe and next GPU pair then
+      // both describe the same two ticks, even at just one tick per second.
+      const save = () => playback.save(encoder,this.inspectionStep);
+      if (letterSystem) {
+        this.letters.advance(encoder,frameDt,this.paused,save);
+      } else if (!resting && !this.paused) {
+        save();
+        this.system.runFrame(encoder,shove);
+      }
+      this.settledView = null;
+    } else if (letterSystem) {
       this.letters.advance(encoder, frameDt, this.paused);
       this.camera.render(encoder, { ...frameState, canvas: visible.currentCanvasTexture() });
       this.pauseSettlePending = false;
@@ -1614,10 +1662,12 @@ export class Orchestrator implements CommandBus {
 
     // Both the display and the recording have now sampled the same wave.
     this.assembler.ripples.advance(frameDt);
-    if (!this.letters.isGuided && visible.inspectIndex !== null) visible.recordInspection(encoder);
+    if (!this.letters.isGuided && visible.inspectIndex !== null &&
+        (!zooming || visible.inspection?.frame !== visible.frameCount)) visible.recordInspection(encoder);
     resolveTimedFrame(encoder);
     this.device.queue.submit([encoder.finish()]);
     afterTimedSubmit();
+    if (letterSystem) this.letters.flushUpload();
     if (!this.letters.isGuided && visible.inspectIndex !== null) visible.beginInspectionReadback();
     this.temperatureProbe.afterSubmit(performance.now());
     this.gathered?.afterSubmit();

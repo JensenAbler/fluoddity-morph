@@ -1,7 +1,7 @@
 #particle-inspect {position:fixed;inset:0;pointer-events:none;z-index:39;color:#f5f8ff;font:500 14px/1.32 system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 body.fm-immersive #particle-inspect {z-index:995}
 #particle-inspect [hidden],#particle-inspect[hidden] {display:none!important}
-#particle-inspect canvas {width:100%;height:100%;display:block;pointer-events:auto;touch-action:none}
+#particle-inspect canvas {width:100%;height:100%;display:block;pointer-events:auto;touch-action:none;cursor:crosshair}
 #particle-inspect .inspect-tools,#particle-inspect aside {
  position:absolute;left:50%;transform:translateX(-50%);
  background:rgba(14,18,29,.82);border:1px solid #c7dcff38;box-shadow:0 6px 22px #0004;
@@ -33,7 +33,8 @@ body.fm-immersive #particle-inspect .inspect-tools {top:calc(15px + env(safe-are
 #particle-inspect .inspect-key span:not(:last-child)::before {content:'';display:inline-block;border-radius:100%;width:7px;height:7px;margin-right:5px;background:#66f3e3}
 #particle-inspect .inspect-key span:nth-child(2)::before {background:#c49aff}
 #particle-inspect .inspect-key span:nth-child(3)::before {background:#ffc06f}
-#particle-inspect .inspect-key span:last-child {color:#9da9c2}
+#particle-inspect .inspect-key span:last-child {color:#b5c0d5;font-size:11px;text-align:right}
+@media(max-width:400px){#particle-inspect .inspect-key{font-size:12px}}
 @media(max-width:440px){
  #particle-inspect aside{padding:10px 12px}
  #particle-inspect .inspect-tools{gap:1px}

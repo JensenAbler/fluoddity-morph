@@ -1803,6 +1803,9 @@ export class ParticleSystem {
     return this.front.view;
   }
 
+  /** Last completed field. Valid for playback only across consecutive steps. */
+  previousCanvasTexture(): GPUTextureView { return this.back.view; }
+
   /**
    * The same texture as an object, for `copyTextureToBuffer`.
    *
