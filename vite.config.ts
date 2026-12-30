@@ -62,6 +62,8 @@ export default defineConfig({
         undertow: path.join(here, 'undertow.html'),
         boomerang: path.join(here, 'boomerang.html'),
         tour: path.join(here, 'tour.html'),
+        // lens.html: the physics as readable equations (docs/lens.md).
+        lens: path.join(here, 'lens.html'),
       },
     },
   },

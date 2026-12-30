@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  --bg: #07070d;
+  --card: #12121c;
+  --ink: #e8e6f0;
+  --dim: #9a97ab;
+  --line: #2a2838;
+  --accent: #8fd3ff;
+  --changed: #ffcf6b;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+main { max-width: 760px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px 120px; }
+h1 { margin: 8px 0 4px; font-size: 28px; letter-spacing: 0.2em; }
+h2 { font-size: 17px; margin: 0 0 6px; }
+h3 { font-size: 15px; margin: 18px 0 6px; color: var(--dim); }
+.lede, .say, .derived, footer { color: var(--dim); }
+.say, .derived { margin: 6px 0; font-size: 14px; }
+.derived { color: var(--ink); opacity: 0.85; }
+label.pick { display: flex; gap: 8px; align-items: center; margin: 12px 0 4px; }
+select, button, input { font: inherit; color: inherit; }
+select {
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; max-width: 100%;
+}
+#creature { flex: 1; min-width: 0; }
+#status { min-height: 1.5em; font-size: 14px; color: var(--changed); margin: 4px 0; }
+article, #brainview {
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px; margin: 12px 0;
+}
+.eq {
+  font-family: "STIX Two Math", "Cambria Math", "Times New Roman", serif;
+  font-size: 18px; line-height: 1.9; overflow-x: auto; padding: 4px 0;
+}
+.knob {
+  display: inline-block; border: 1px solid var(--accent); color: var(--accent);
+  background: rgba(143, 211, 255, 0.08); border-radius: 6px; padding: 0 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em;
+  line-height: 1.5; cursor: pointer; vertical-align: baseline;
+}
+.knob.demo { cursor: default; }
+.knob.changed { border-color: var(--changed); color: var(--changed); }
+details { margin-top: 6px; font-size: 13px; color: var(--dim); }
+pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: #0b0b12; padding: 8px; border-radius: 8px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0; font-size: 14px; }
+.controls label { display: flex; gap: 6px; align-items: center; }
+.plotwrap { position: relative; width: 100%; max-width: 480px; aspect-ratio: 1; margin: 8px auto; touch-action: none; }
+.plotwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 10px; }
+#plot { image-rendering: auto; }
+.legend { display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--dim); }
+.legend canvas { width: 64px; height: 64px; flex: none; }
+.readout { font-size: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.neuron { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.neuron button {
+  flex: 1; text-align: left; background: #0b0b12; border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; overflow-x: auto; white-space: nowrap;
+}
+.neuron.off button { opacity: 0.4; text-decoration: line-through; }
+.neuron.changed button { border-color: var(--changed); }
+.neuron input { width: 22px; height: 22px; }
+#resetRule, #drawerBody > div > button {
+  margin-top: 10px; background: #1c1b2a; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px;
+}
+#drawer {
+  position: fixed; left: 0; right: 0; bottom: 0; max-height: 60vh; overflow-y: auto;
+  background: #161624; border-top: 1px solid var(--line);
+  padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
+}
+#drawer[hidden] { display: none; }
+.drawerhead { display: flex; justify-content: space-between; align-items: center; font-weight: 600; max-width: 760px; margin: 0 auto; }
+.drawerhead button { background: none; border: none; font-size: 20px; padding: 4px 8px; }
+#drawerBody { max-width: 760px; margin: 0 auto; }
+label.slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; margin: 10px 0; font-size: 14px; }
+label.slider input { grid-column: 1 / -1; width: 100%; }
+label.slider output { grid-row: 1; grid-column: 2; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+label.slider small { grid-column: 1 / -1; color: var(--dim); }
+footer { font-size: 13px; margin-top: 24px; }
+a { color: var(--accent); }
+code { font-size: 12px; }
