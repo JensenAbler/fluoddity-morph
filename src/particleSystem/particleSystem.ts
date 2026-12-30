@@ -218,7 +218,7 @@ export class ParticleSystem {
   }
 
   /** Record after the simulation and before queue.submit(), even on pause. */
-  recordInspection(encoder: GPUCommandEncoder): void {
+  recordInspection(encoder: GPUCommandEncoder, timestep = 1): void {
     const index = this.inspectedSlot;
     if (index === null || !this.inspectionModule || !this.computeTextureLayout) return;
     if (!Number.isInteger(index) || index < 0 || index >= this.activeEntityCount || !this._frameCount) {
@@ -237,7 +237,7 @@ export class ParticleSystem {
     const uniforms = packEntityUpdateUniforms(
       this.worldConfig(), this.canvasSize, this.strafeFieldSize, this._frameCount,
       null, this.strafeFieldBound, this.fieldStrengths, this.cameraStrengths,
-      this.birth, 1, 1, 1, index,
+      this.birth, 1, 1, 1, index, timestep,
     );
     this.probe.record(encoder, this.entityBuffer, this.configBuffer, textures, uniforms);
   }
@@ -1803,9 +1803,6 @@ export class ParticleSystem {
     return this.front.view;
   }
 
-  /** Last completed field. Valid for playback only across consecutive steps. */
-  previousCanvasTexture(): GPUTextureView { return this.back.view; }
-
   /**
    * The same texture as an object, for `copyTextureToBuffer`.
    *
@@ -2072,6 +2069,7 @@ export class ParticleSystem {
     encoder: GPUCommandEncoder,
     shove: ShoveState | null = null,
     onSubStep?: (encoder: GPUCommandEncoder, step: number) => void,
+    timestep = 1,
   ): void {
     const steps = Math.max(1, Math.trunc(this.physicsSteps));
     // Before anything is written: `physicsSteps` is live, so the buffers may be
@@ -2107,12 +2105,14 @@ export class ParticleSystem {
             i === 0 ? 1 : extraStride,
             extraStride,
             steps,
+            0,
+            timestep,
           ),
         ),
         i * this.entityUpdateStride,
       );
       canvasBytes.set(
-        new Uint8Array(packCanvasUniforms(world, fc)),
+        new Uint8Array(packCanvasUniforms(world, fc, timestep)),
         i * this.canvasStride,
       );
     }

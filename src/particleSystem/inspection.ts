@@ -102,12 +102,14 @@ export class InspectionProbe {
   private readonly pipeline: GPUComputePipeline;
   private readonly uniforms: GPUBuffer;
   private readonly result: GPUBuffer;
-  private readonly staging: GPUBuffer;
+  private readonly staging: GPUBuffer[];
+  private readonly free: GPUBuffer[];
+  private recorded?: { buffer:GPUBuffer, sequence:number, generation:number };
+  private sequence=0;
+  private delivered=0;
   private config: GPUBuffer | null = null;
   private group: GPUBindGroup | null = null;
-  private phase: 'idle' | 'recorded' | 'mapping' = 'idle';
   private generation = 0;
-  private recordedGeneration = 0;
 
   constructor(device: GPUDevice, module: GPUShaderModule, textures: GPUBindGroupLayout, perCohort: boolean) {
     this.device = device;
@@ -134,13 +136,16 @@ export class InspectionProbe {
       label: 'inspect-result', size: INSPECTION_BYTES,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
-    this.staging = device.createBuffer({
+    // Mapping a GPU result often takes more than one refresh. Keep several
+    // reads in flight without stalling the simulation or synthesizing values.
+    this.staging = Array.from({length:3},()=>device.createBuffer({
       label: 'inspect-staging', size: INSPECTION_BYTES,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
+    }));
+    this.free=this.staging.slice();
   }
 
-  get available(): boolean { return this.phase === 'idle'; }
+  get available(): boolean { return !this.recorded && this.free.length>0; }
 
   record(encoder: GPUCommandEncoder, entities: GPUBuffer, config: GPUBuffer,
          textures: GPUBindGroup, uniforms: ArrayBuffer): void {
@@ -164,26 +169,23 @@ export class InspectionProbe {
     pass.setBindGroup(1, textures);
     pass.dispatchWorkgroups(1);
     pass.end();
-    encoder.copyBufferToBuffer(this.result, 0, this.staging, 0, INSPECTION_BYTES);
-    this.recordedGeneration = this.generation;
-    this.phase = 'recorded';
+    const buffer=this.free.pop()!;
+    encoder.copyBufferToBuffer(this.result, 0, buffer, 0, INSPECTION_BYTES);
+    this.recorded={buffer,generation:this.generation,sequence:++this.sequence};
   }
 
   beginReadback(): void {
-    if (this.phase !== 'recorded') return;
-    this.phase = 'mapping';
-    const generation = this.recordedGeneration;
-    void this.staging.mapAsync(GPUMapMode.READ).then(() => {
-      if (generation === this.generation) {
-        // Copy before unmapping: the overlay holds its views across frames.
-        this.current = decodeInspection(this.staging.getMappedRange().slice(0));
+    if (!this.recorded) return;
+    const {buffer,generation,sequence}=this.recorded;
+    this.recorded=undefined;
+    void buffer.mapAsync(GPUMapMode.READ).then(() => {
+      if (generation===this.generation && sequence>this.delivered) {
+        this.delivered=sequence;
+        this.current=decodeInspection(buffer.getMappedRange().slice(0));
       }
-      this.staging.unmap();
-      this.phase = 'idle';
-    }, () => {
-      if (generation === this.generation) this.current = null;
-      this.phase = 'idle';
-    });
+      buffer.unmap();
+      this.free.push(buffer);
+    }, () => { this.free.push(buffer); });
   }
 
   clear(): void {
@@ -193,8 +195,7 @@ export class InspectionProbe {
 
   destroy(): void {
     this.clear();
-    this.staging.unmap();
-    this.staging.destroy();
+    for(const buffer of this.staging) { buffer.unmap(); buffer.destroy(); }
     this.result.destroy();
     this.uniforms.destroy();
   }

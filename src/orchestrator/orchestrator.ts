@@ -87,7 +87,6 @@ import { readLetter, letterNotes, XENOLEX } from '../xenolex/catalog.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import type { InspectionView } from '../camera/cameraUniforms.ts';
 import { InspectionClock, type Scene } from '../inspectLens.ts';
-import { InspectPlayback } from '../camera/inspectPlayback.ts';
 import { pickInspected } from '../inspectPick.ts';
 import { afterTimedSubmit, beginTimedFrame, resolveTimedFrame } from '../gpu/passTimer.ts';
 // TYPE-ONLY. `recorder.ts` reaches mediabunny through a dynamic `import()`, and
@@ -558,25 +557,17 @@ export class Orchestrator implements CommandBus {
   private paused = false;
   private inspectionProgress = 0;
   private readonly inspectionClock = new InspectionClock();
-  private playback?: InspectPlayback;
-  private displayedField?: GPUTextureView;
-
+  get inspectionTimestep(): number { return this.inspectionClock.timestep; }
   get inspectionStep(): number {
     return this.letters.system ? this.letters.frameCount : this.system.frameCount;
   }
-  get inspectionFraction(): number {
-    const credit = this.letters.system ? this.letters.fraction : this.inspectionClock.fraction;
-    return this.playback?.fraction(this.inspectionStep, credit) ?? 1;
-  }
-  async earlierInspectionPose(index: number) {
-    return this.playback?.earlierPose(index, this.inspectionStep) ?? null;
-  }
   async pickInspection(scene: Scene, point: readonly [number, number], radius: number): Promise<number|null> {
-    const frame = this.playback, view = this.camera.inspection;
-    if (!view || !frame || !this.displayedField ||
-        frame.source !== this.inspectedSystem.entityBufferForRendering()) return null;
-    return pickInspected(this.device, frame.displayed, frame.count, scene, view, point, radius,
-      this.camera.inspectionBindings(this.displayedField));
+    const view = this.camera.inspection;
+    if (!view) return null;
+    const ps = this.inspectedSystem;
+    // The camera now draws the latest completed simulation buffer directly.
+    return pickInspected(this.device, ps.entityBufferForRendering(), this.inspectionCount, scene, view,
+      point, radius, this.camera.inspectionBindings(ps.currentCanvasTexture()));
   }
   private automationGeneration = 0;
 
@@ -1090,18 +1081,15 @@ export class Orchestrator implements CommandBus {
 
     // 2. Translate this frame's input into whatever the ACTIVE TOOL means.
     this.applyCanvasInput(input);
-    // Inspect is a temporary time scale. Keep the integration step and
-    // saved performance settings intact. The camera still renders each rAF.
+    // During Inspect each refresh solves one or more real updates. The
+    // timestep shrinks with zoom, without changing saved performance settings.
     const zooming = this.inspectionProgress > 0 && !this.recorder;
     const baseDt = this.recorder !== null ? 1 / RECORDING_FPS : Math.min(input.dt, 0.1);
-    const normal = zooming && !this.letters.system ? this.frameSchedule().steps : 1;
-    // The lens and the GPU draw the same fraction of the last completed pair.
-    // Schedule the NEXT frame only after capturing this frame's fraction.
-    const fraction = this.inspectionFraction;
+    const normal = this.letters.system ? Math.min(.08, baseDt)*(this.letters.isGuided ? 60 : 30)
+      : zooming ? this.frameSchedule().steps : 1;
     const allowance = this.inspectionClock.schedule(normal, zooming ? this.inspectionProgress : 0, baseDt, this.paused);
-    const simDt = baseDt * (this.letters.system && zooming
-      ? Math.pow(4 / (this.letters.isGuided ? 60 : 30), this.inspectionProgress)
-      : this.inspectionClock.rate);
+    const timestep = this.inspectionClock.timestep;
+    const simDt = baseDt * this.inspectionClock.rate;
 
     // 2b. THE MORPH PLAYHEAD. Before the physics so this frame's steps run on
     // the blended state. Frozen while paused -- a paused frame is a still, and
@@ -1249,7 +1237,6 @@ export class Orchestrator implements CommandBus {
     const limited = zooming && !letterSystem;
     const steps = limited ? Math.max(1, allowance) : budget.steps;
     const schedule = limited ? blurSchedule(steps, 1) : budget.schedule;
-    const resting = limited && allowance === 0;
     if (zooming) this.pauseSettlePending = false;
     this.system.physicsSteps = steps;
     // COASTING (Nov 16): a particle whose push vanishes glides to rest instead
@@ -1440,31 +1427,8 @@ export class Orchestrator implements CommandBus {
       drawSize: this.prefs.drawSize,
     });
 
-    if (this.playback && (!zooming || this.playback.source !== frameState.entities ||
-        this.playback.count !== frameState.entityCount)) {
-      this.playback.destroy();
-      this.playback = undefined;
-      this.displayedField = undefined;
-    }
-    if (zooming && frameState.entityCount > 0) {
-      const playback = this.playback ??= new InspectPlayback(this.device,frameState);
-      const geometry = visible.spherical ? 2 : this.inspectionWrap || this.camera.state.sphere.toroidal ? 1 : 0;
-      const trail = this.showingTrailMap ? visible.previousCanvasTexture() : null;
-      const display = playback.sample(encoder,frameState,fraction,geometry,trail);
-      this.displayedField = display.canvas;
-      this.camera.render(encoder,display);
-      // Draw before advancing. The next sensor probe and next GPU pair then
-      // both describe the same two ticks, even at just one tick per second.
-      const save = () => playback.save(encoder,this.inspectionStep);
-      if (letterSystem) {
-        this.letters.advance(encoder,frameDt,this.paused,save);
-      } else if (!resting && !this.paused) {
-        save();
-        this.system.runFrame(encoder,shove);
-      }
-      this.settledView = null;
-    } else if (letterSystem) {
-      this.letters.advance(encoder, frameDt, this.paused);
+    if (letterSystem) {
+      this.letters.advance(encoder, frameDt, this.paused, zooming ? {steps:allowance,timestep} : undefined);
       this.camera.render(encoder, { ...frameState, canvas: visible.currentCanvasTexture() });
       this.pauseSettlePending = false;
       this.settledView = null;
@@ -1474,7 +1438,7 @@ export class Orchestrator implements CommandBus {
       // is not merely wasteful but impossible: the physics it depicts was
       // advanced past during the settle, so the only copy of that moment is the
       // texture itself. Leaving the accumulator untouched IS the hold.
-    } else if (resting || (this.paused && !settling)) {
+    } else if (this.paused && !settling) {
       // STILL ONE RENDER when paused: the camera has to draw the frozen state,
       // or the screen would go black. `runFrame` is what is skipped, not the
       // render (`orchestrator.py:318-322`).
@@ -1489,7 +1453,7 @@ export class Orchestrator implements CommandBus {
           // the first sub-step (`orchestrator.py:325-327`).
           canvas: this.system.currentCanvasTexture(),
         });
-      });
+      }, timestep);
       // CONSUMED HERE, not in the command handler: the flag has to survive from
       // the dispatch until the frame that spends it, and it is spent by the
       // `runFrame` above. Cleared unconditionally in this branch so a resume
@@ -1663,11 +1627,10 @@ export class Orchestrator implements CommandBus {
     // Both the display and the recording have now sampled the same wave.
     this.assembler.ripples.advance(frameDt);
     if (!this.letters.isGuided && visible.inspectIndex !== null &&
-        (!zooming || visible.inspection?.frame !== visible.frameCount)) visible.recordInspection(encoder);
+        (!zooming || visible.inspection?.frame !== visible.frameCount)) visible.recordInspection(encoder,timestep);
     resolveTimedFrame(encoder);
     this.device.queue.submit([encoder.finish()]);
     afterTimedSubmit();
-    if (letterSystem) this.letters.flushUpload();
     if (!this.letters.isGuided && visible.inspectIndex !== null) visible.beginInspectionReadback();
     this.temperatureProbe.afterSubmit(performance.now());
     this.gathered?.afterSubmit();

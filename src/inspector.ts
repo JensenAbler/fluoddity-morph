@@ -2,10 +2,8 @@ import type { Orchestrator } from './orchestrator/orchestrator.ts';
 import type { Status } from './orchestrator/commands.ts';
 import type { ParticleSystem } from './particleSystem/particleSystem.ts';
 import { FollowLens, pickVisible, smooth, type Scene } from './inspectLens.ts';
-import { blendReading } from './inspectMotion.ts';
-import type { Reading } from './inspectLens.ts';
 import type { InspectionView } from './camera/cameraUniforms.ts';
-import { describe, drawInspectDiagram, type InspectHit } from './inspectDiagram.ts';
+import { drawInspectDiagram, type InspectHit } from './inspectDiagram.ts';
 import { createInspectRules } from './inspectRules.ts';
 import './inspect.css';
 
@@ -22,7 +20,7 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   root.dataset.inspectUi='';
   root.id='particle-inspect';
   root.innerHTML=`
-    <canvas hidden aria-label="Tap a particle to follow it or a node to see its signal"></canvas>
+    <canvas hidden aria-label="Tap a particle to inspect it or a node to see its signal"></canvas>
     <div class="inspect-tools" role="group" aria-label="Inspect a particle"></div>
     <aside hidden>
       <div class="inspect-caption"><strong></strong><span></span></div>
@@ -50,6 +48,10 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   }
   const inspect=control('Inspect',scope,true);
   inspect.id='inspect';
+  const attachment=document.createElement('button');
+  attachment.type='button';
+  attachment.id='inspect-attachment';
+  ui.append(attachment);
   const diagram=control('Show neural network',eye);
   const another=control('Follow another particle',next);
   const freeze=control('Pause',pause);
@@ -59,11 +61,8 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   let lens=new FollowLens(), generation=0, pending=false, waiting=0;
   let lastFrame:Status|undefined, oldID=-1;
   let searchSeconds=0, tapTicket=0;
-  let previous:Reading|null=null, latest:Reading|null=null;
   let view:InspectionView|undefined;
-  let handoff=false;
-  let initialPose:Awaited<ReturnType<Orchestrator['earlierInspectionPose']>>=null;
-  let poseRequest=0;
+  let handoff=false, reattaching=false;
   let note='', noteUntil=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const scene=():Scene=>({
@@ -76,7 +75,11 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
     diagram.setAttribute('aria-pressed',String(shown));
     diagram.title=shown?'Hide neural network':'Show neural network';
     diagram.setAttribute('aria-label',diagram.title);
-    for (const b of [diagram,another,freeze]) b.hidden=!enabled;
+    root.dataset.attached=String(lens.attached);
+    attachment.disabled=!view;
+    put(attachment,lens.attached?'Detach':'Attach');
+    attachment.title=lens.attached?'Hold the camera here':'Follow the selected particle';
+    for (const b of [attachment,diagram,another,freeze]) b.hidden=!enabled;
     root.classList.toggle('tracking',enabled || phase>0);
     canvas.hidden=card.hidden=!enabled && phase===0;
     if (canvas.hidden) {
@@ -86,27 +89,35 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   }
   function clearTarget() {
     generation++; tapTicket++; pending=false; waiting=0;
-    previous=latest=null;
-    handoff=false;
-    initialPose=null;
-    poseRequest++;
+    handoff=reattaching=false;
     noteUntil=0;
     if(system)system.inspectIndex=null;
     if(id!==null)oldID=id;
     id=null;
     hits=[];
     selected=-1;
-    lens=new FollowLens();
+    if(!enabled || lens.attached) lens=new FollowLens();
     if (!enabled) view=undefined;
   }
   function change(on:boolean) {
     enabled=on;searchSeconds=0;
     tapTicket++;
-    if(on) shown=true;
+    if(on) {
+      shown=true;
+      if (view && !lens.attached) lens.retarget(view,reduced.matches);
+    }
     if (!on && phase===0) { clearTarget();bus.setInspection(undefined,0); }
     sync();
   }
   inspect.onclick=()=>change(!enabled);
+  attachment.onclick=()=>{
+    if(!view || !enabled) return;
+    noteUntil=0;
+    reattaching=!lens.attached;
+    if(lens.attached) lens.detach(view,smooth(phase));
+    else lens.retarget(view,reduced.matches);
+    sync();
+  };
   diagram.onclick=()=>{shown=!shown;selected=-1;sync();};
   another.onclick=()=>{
     if (system && !pending) {tapTicket++; void acquire(system);}
@@ -123,12 +134,7 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
     // Keep the old view until the first probe for the requested target lands.
     // A subsequent tap can start from any point in the glide.
     handoff=!!view;
-    initialPose=null;
-    const request=++poseRequest;
-    if(handoff) void bus.earlierInspectionPose(index).then(pose=>{
-      if(request===poseRequest) initialPose=pose;
-    },()=>{}); // A target can be replaced while the read is in flight.
-    previous=latest=null;
+    reattaching=false;
     id=index;
     selected=-1;
     waiting=searchSeconds=noteUntil=0;
@@ -191,7 +197,16 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
       const candidates=await ps.inspectCandidates();
       if (generation!==ticket || ps!==bus.inspectedSystem || !enabled) return;
       const count=bus.inspectionCount;
-      const index=pickVisible(scene(),candidates.filter(c=>c.index<count),id??oldID);
+      const current=scene();
+      let index=pickVisible(current,candidates.filter(c=>c.index<count),id??oldID,lens.attached?undefined:view);
+      // A highly magnified crop may contain none of the 128 candidates.
+      // Search the rendered population without moving a detached camera.
+      if(index===null && !lens.attached) {
+        const [w,h]=current.viewport;
+        index=await bus.pickInspection(current,[w/2,h/2],Math.hypot(w,h)/2);
+        if(generation!==ticket || ps!==bus.inspectedSystem || !enabled) return;
+        if(index===null && id===null) index=pickVisible(current,candidates.filter(c=>c.index<count),oldID);
+      }
       if (index!==null) follow(index,ps);
     } catch(error) {
       if (ticket===generation) console.warn('Particle selection unavailable',error);
@@ -209,21 +224,14 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
       clearTarget();system=ps;guided=bus.guidedInspection;
     }
     if (enabled && id===null && !pending && waiting===0) void acquire(ps);
-    const raw=id===null?null:bus.inspectionReading(id);
-    if(raw && (latest?.frame!==raw.frame || latest.index!==raw.index)) {
-      previous=latest;
-      latest=raw;
-    }
-    const fraction=bus.inspectionFraction;
-    const pose=initialPose?.step===bus.inspectionStep ? initialPose:null;
-    const p=raw ? blendReading(previous,raw,raw.frame===bus.inspectionStep ? fraction:1,scene(),pose) : null;
-    if(!raw && handoff && enabled && waiting<.4){
+    const p=id===null?null:bus.inspectionReading(id);
+    if(!p && handoff && enabled && waiting<.4){
       waiting+=dt;
       hits=[];
       return;
     }
-    if(raw && handoff && view){
-      lens.retarget(view,reduced.matches);
+    if(p && handoff && view){
+      if (lens.attached) lens.retarget(view,reduced.matches);
       handoff=false;
     }
     if(enabled && p) phase=Math.min(1,phase+dt/(reduced.matches?.25:2.85));
@@ -238,7 +246,7 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
     ctx.setTransform(d,0,0,d,0,0);
     ctx.clearRect(0,0,w,h);
     hits=[];
-    if(!p || !raw) {
+    if(!p) {
       waiting+=dt; searchSeconds+=dt;
       if(searchSeconds>5 && !pending){
         put(name,'No live particle yet');
@@ -259,15 +267,18 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
     waiting=0;searchSeconds=0;
     const amount=smooth(phase);
     const frame=lens.frame(scene(),p,amount,p.guided?.028:bus.inspectionRange(p.slot),dt);
+    if (!view) attachment.disabled=false;
     view=frame.view;
     bus.setInspection(view,amount);
     const {x,y}=frame.diagram;
     const reveal=smooth((amount-.55)/.38);
-    const opacity=shown?smooth((amount-.64)/.33)*smooth(frame.handover/.72):0;
+    if(frame.handover===1) reattaching=false;
+    const outside=!lens.attached && (x<0 || y<0 || x>w || y>h);
+    const opacity=shown && !outside ? smooth((amount-.64)/.33)*(reattaching?1:smooth(frame.handover/.72)) : 0;
     root.dataset.particle=String(p.index);
     root.dataset.zoom=frame.view.zoom.toFixed(3);
-    root.dataset.frame=String(raw.frame);
-    root.dataset.fraction=fraction.toFixed(4);
+    root.dataset.frame=String(p.frame);
+    root.dataset.timestep=String(bus.inspectionTimestep);
     root.dataset.glide=frame.handover.toFixed(3);
     // Keep the underlying world visible throughout the approach.
     ctx.save();
@@ -286,21 +297,21 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
     const focused=hits.find(n=>n.id===selected);
     put(name,'Particle '+(p.index+1).toLocaleString('en-US'));
     put(meta,(p.guided?'Guided':'Cohort '+(1+Math.floor(p.cohort)))+' · '+frame.view.zoom.toFixed(1)+'× zoom');
-    // Numeric readouts always report the measured sample. Motion and
-    // brightness interpolate between measurements only for presentation.
     if(performance.now()<noteUntil){
       put(label,note);put(live,'Tap a particle');
+    }else if(outside) {
+      put(label,'Particle off screen');put(live,'Tap Attach to find it');
     }else if(focused) {
-      put(label,focused.label);put(live,describe(raw,focused.id).value);
+      put(label,focused.label);put(live,focused.value);
     }else if(!shown) {
-      put(label,'Network hidden');put(live,'Tap a particle to follow');
+      put(label,'Network hidden');put(live,lens.attached?'Tap a particle to follow':'Tap a particle to inspect');
     }else if(reveal<.1){
-      put(label,'Following');put(live,lastFrame?.projectName || lastFrame?.preset || '');
+      put(label,lens.attached?'Following':'Detached');put(live,lastFrame?.projectName || lastFrame?.preset || '');
     }else{
       put(label,'Antennae');
-      put(live,(180*raw.angle/Math.PI).toFixed(2)+'°  ·  '+raw.distance.toFixed(5)+' world units');
+      put(live,(180*p.angle/Math.PI).toFixed(2)+'°  ·  '+p.distance.toFixed(5)+' world units');
     }
-    key.hidden=!shown||!!focused||reveal<.1;
+    key.hidden=!shown||outside||!!focused||reveal<.1;
     root.dataset.nodes=String(hits.filter(h=>h.id<18).length);
   }
   function update(status:Status,hidden:boolean) {

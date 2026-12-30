@@ -42,7 +42,7 @@ import { WORLD_DATA_SIZE } from './layout.ts';
 import { PICK_UNIFORM_SIZE } from './pick.ts';
 
 /**
- * `EntityUpdateUniforms` -- 112 bytes.
+ * `EntityUpdateUniforms` -- 144 bytes.
  *
  *   world      : WorldData  (32)  offset 0
  *   canvas_res : vec4f      (16)  offset 32   xy: canvas   zw: strafe field
@@ -52,7 +52,8 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
  *                                             z: local drive remaining   w: birth pull scale
  *   birth      : vec4f      (16)  offset 96   xyz: world point or normal   w: reach
- *   playback   : vec4f      (16)  offset 112  x: this stride   y: extra stride   z: ticks
+ *   playback   : vec4f      (16)  offset 112  x: this stride   y: extra stride   z: ticks   w: probe index
+ *   timing     : vec4f      (16)  offset 128  x: step size (native ticks)   y: fence correction
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
  * `textureSize(canvas_texture, 0)` at five sites per invocation
@@ -60,7 +61,7 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  * via reset/fence, and `:384`); at 600k entities x 30 sub-steps that is not
  * free, and the value is constant for the whole pass anyway.
  */
-export const ENTITY_UPDATE_UNIFORM_SIZE = 128;
+export const ENTITY_UPDATE_UNIFORM_SIZE = 144;
 
 /** `CanvasUniforms` -- 48 bytes. world (32) + flags (16). */
 export const CANVAS_UNIFORM_SIZE = 48;
@@ -172,6 +173,7 @@ export function packEntityUpdateUniforms(
   extraStride = 1,
   steps = 1,
   inspectIndex = 0,
+  timestep = 1,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -213,8 +215,10 @@ export function packEntityUpdateUniforms(
   f32[AFTER_WORLD + 20] = stride;
   f32[AFTER_WORLD + 21] = extraStride;
   f32[AFTER_WORLD + 22] = steps;
-  // Only the separate single-thread inspection pass reads this last lane.
+  // Only the separate single-thread inspection pass reads this playback lane.
   i32[AFTER_WORLD + 23] = inspectIndex;
+  f32[AFTER_WORLD + 24] = timestep;
+  f32[AFTER_WORLD + 25] = timestep === 1 ? .51 : -Math.expm1(timestep * Math.log(.49));
 
   return buffer;
 }
@@ -223,10 +227,17 @@ export function packEntityUpdateUniforms(
 export function packCanvasUniforms(
   world: WorldConfig,
   frameCount: number,
+  timestep = 1,
 ): ArrayBuffer {
-  const { buffer, i32 } = withWorld(world, CANVAS_UNIFORM_SIZE);
-  // flags: x frame_count(i), yzw reserved
+  const { buffer, i32, f32 } = withWorld(world, CANVAS_UNIFORM_SIZE);
   i32[AFTER_WORLD + 0] = frameCount;
+  f32[AFTER_WORLD + 1] = timestep;
+  if (timestep < 1) {
+    // Same persistence limits as common.wgsl. Compute the small difference
+    // once in double precision rather than subtracting near-equals per texel.
+    const p = Math.max(.01, Math.min(.999, world.trailPersistence));
+    f32[AFTER_WORLD + 2] = -Math.expm1(timestep * Math.log(p)) / (1-p);
+  }
   return buffer;
 }
 

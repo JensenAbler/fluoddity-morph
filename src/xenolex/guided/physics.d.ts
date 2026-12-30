@@ -11,9 +11,10 @@ export interface GuidedPhysics {
   setKey(key: string): void;
   /** Start a new swarm with the most recently selected target. */
   reset(): void;
-  /** Advance at 60 steps per second. Spherical mode uses equal-area
+  /** Advance count neural decisions. timestep is the fraction of one
+   * 1/60 s tick per decision, default 1. Spherical mode uses equal-area
    * coordinates for positions and orthonormal tangent velocities. */
-  step(count: number, spherical?: boolean): void;
+  step(count: number, spherical?: boolean, timestep?: number): void;
   /** Read the next force decision without moving the swarm or drawing randomness. */
   inspect(index: number, spherical?: boolean): (Omit<InspectSnapshot, 'size' | 'color'> & { guided:true }) | null;
 }

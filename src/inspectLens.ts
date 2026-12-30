@@ -71,32 +71,48 @@ export function project(scene: Scene, pos: Vec2, yaw=scene.state.sphere.yaw,
   return [scale*x/w,scale*y/h,z];
 }
 
+// The closest periodic image is the one actually drawn by camBrush.wgsl.
+function inView(scene:Scene, x:number, y:number, view:InspectionView):Vec2 {
+  let dx=x-view.center[0],dy=y-view.center[1];
+  if(view.wrap) {
+    const [sx,sy]=letterboxScale(scene.canvas,scene.viewport);
+    const period=2*scene.state.zoom;
+    dx-=sx*period*Math.round(dx/(sx*period));
+    dy-=sy*period*Math.round(dy/(sy*period));
+  }
+  return [dx*view.zoom,dy*view.zoom];
+}
+
 export function pickVisible(scene:Scene, candidates:readonly {index:number,pos:Vec2,size:number}[],
-  exclude=-1):number|null {
+  exclude=-1, view?:InspectionView):number|null {
   let best=Infinity, id:number|null=null;
   for (const c of candidates) {
     if (!(c.size>0)) continue;
-    const [x,y,z]=project(scene,c.pos);
+    const [a,b,z]=project(scene,c.pos,view?.yaw,view?.pitch);
+    const [x,y]:Vec2=view?inView(scene,a,b,view):[a,b];
+    if(view && (c.index===exclude || Math.abs(x)>1 || Math.abs(y)>1)) continue;
     const score=x*x+y*y+.53*(1-z)+(Math.max(Math.abs(x),Math.abs(y))>1?5:0)+(c.index===exclude?100:0);
     if (score<best) { id=c.index; best=score; }
   }
   return id;
 }
 
-// Reduce the number of full, unchanged physics ticks. Fractions accumulate
-// across display frames, so even a scene already at one tick/frame slows.
+// Full zoom advances 0.8 ordinary ticks per wall second, down from 4.
+// Divide the interval into actual solver calls; never skip a display frame
+// or advance by more than one native tick in a call.
+export const INSPECT_TICKS_PER_SECOND = .8;
 export class InspectionClock {
-  private credit=0;
-  rate=1;
-  get fraction():number { return this.credit; }
-  schedule(normalSteps:number, progress:number, dt:number, paused=false):number {
-    if (progress<=0) { this.credit=0; this.rate=1; return normalSteps; }
-    if (paused || !(dt>0)) return 0;
-    const goal=Math.min(.25,4*dt)/normalSteps;
-    this.rate=goal**progress;
-    this.credit+=normalSteps*this.rate;
-    const steps=Math.floor(this.credit+1e-8);
-    this.credit=Math.max(0,this.credit-steps);
+  timestep = 1;
+  rate = 1;
+  schedule(normal:number, progress:number, dt:number, paused=false):number {
+    if (progress<=0) { this.rate=1; this.timestep=1; return normal; }
+    if (paused) return 0;
+    const seconds=dt>0 ? Math.min(.1,dt) : 1/60;
+    const target=seconds*INSPECT_TICKS_PER_SECOND;
+    const interval=target*(Math.max(target,normal)/target)**(1-clamp(progress));
+    const steps=Math.max(1,Math.ceil(interval));
+    this.rate=interval/Math.max(target,normal);
+    this.timestep=interval/steps;
     return steps;
   }
 }
@@ -111,9 +127,47 @@ export class FollowLens {
     from:InspectionView, duration:number, elapsed:number, turn:number, offset:Vec2
   };
 
+  private held?:{view:InspectionView, amount:number};
+
+  get attached():boolean { return !this.held; }
+
+  // Freeze the lens, never the reading. A tap or a rule change can replace
+  // the inspected particle without changing this world-space viewpoint.
+  detach(view:InspectionView, amount=1):void {
+    this.slide=undefined;
+    this.held={view,amount};
+  }
+
+  private detachedView(scene:Scene,t:number):InspectionView|undefined {
+    const hold=this.held;
+    if(!hold) return;
+    const v=hold.view;
+    // Detaching during the approach holds the current zoom. Continue the
+    // slowdown and the return to the native sensing surface independently.
+    hold.amount=Math.max(hold.amount,t);
+    const flatten=smooth(t/.69);
+    if(t===hold.amount) return {...v,flatten};
+
+    // On exit unwind the fixed view directly to the ordinary camera, even
+    // if the selected particle has since left the screen.
+    const k=t/hold.amount;
+    const {state,canvas,viewport}=scene, orbit=state.sphere;
+    const zoom=v.zoom**k;
+    const box=letterboxScale(canvas,viewport);
+    const wrap=v.wrap && Math.min(...box)*zoom*state.zoom>1.5;
+    const center=(i:0|1)=>{
+      const d=v.center[i],period=2*box[i]*state.zoom;
+      return k*(v.wrap ? d-period*Math.round(d/period) : d);
+    };
+    const diff=v.yaw-orbit.yaw;
+    return {center:[center(0),center(1)],zoom,wrap,flatten,
+      yaw:orbit.yaw+k*Math.atan2(Math.sin(diff),Math.cos(diff)),pitch:mix(orbit.pitch,v.pitch,k)};
+  }
+
   // Start again at the view actually displayed, including a partially
   // completed glide. The camera's inspection phase (and time scale) stays put.
   retarget(view:InspectionView,reduced:boolean):void {
+    this.held=undefined;
     this.slide={from:view,duration:reduced?.12:.72,elapsed:0,turn:0,offset:[0,0]};
     this.lastCenter=view.center;
     this.lastPoint=null;
@@ -129,8 +183,9 @@ export class FollowLens {
     if(handover===1) this.slide=undefined;
     const uv=worldToUv(p.pos,canvas);
     const n=orbit.spherical?normalAt(uv):undefined;
-    let yaw=orbit.yaw,pitch=orbit.pitch;
-    if (orbit.enabled) {
+    const fixed=this.detachedView(scene,t);
+    let yaw=fixed?.yaw??orbit.yaw,pitch=fixed?.pitch??orbit.pitch;
+    if (!fixed && orbit.enabled) {
       // Follow the actual surface without changing the user's orbit.
       const target=n?-Math.atan2(n[0],n[2]):-tau*(uv[0]-.5);
       const goal=n?-Math.asin(clamp(n[1],-1,1)):clamp(-tau*(uv[1]-.5),-1.45,1.45);
@@ -154,6 +209,22 @@ export class FollowLens {
     const top=compact?72:92, bottom=compact?88:206;
     const available=Math.max(112,h-top-bottom);
     const span=Math.min(.92*w,available);
+    const diagram=(x:number,y:number,zoom:number):InspectDiagramData=>{
+      const sensor=(off:Vec2):Vec2=>{
+        const d=displacement(off);
+        return [x+zoom*d[0],y+zoom*d[1]];
+      };
+      const flow=(i:number):Vec2=>{
+        const u=p.inputs[i]!, v=p.inputs[i+1]!;
+        return [u*f[0]+v*l[0],u*f[1]+v*l[1]];
+      };
+      return {x,y,heading:Math.atan2(f[1],f[0]),size:span*.50,left:sensor(p.leftOffset),right:sensor(p.rightOffset),
+        leftFlow:flow(0),rightFlow:flow(2),flipped:f[0]*l[1]-f[1]*l[0]>0,sample:p};
+    };
+    if(fixed) {
+      const [u,v]=inView(scene,px,py,fixed);
+      return {handover:1,view:fixed,diagram:diagram(w/2*(1+u),h/2*(1-v),fixed.zoom)};
+    }
     // Fit a full turn without making the camera breathe with the random
     // distance jitter. Only the rule's envelope sets the magnification.
     const target=clamp(span*.34/(Math.max(.00001,reach)*Math.max(Math.hypot(...f),Math.hypot(...l))/eps),1.4,125);
@@ -212,16 +283,6 @@ export class FollowLens {
     const prior=this.lastCenter;
     if(wrap && prior) center=[unwrap(center[0],prior[0],0),unwrap(center[1],prior[1],1)];
     this.lastCenter=center;
-    const sensor=(off:Vec2):Vec2=>{
-      const d=displacement(off);
-      return [x+zoom*d[0],y+zoom*d[1]];
-    };
-    const flow=(i:number):Vec2=>{
-      const u=p.inputs[i]!, v=p.inputs[i+1]!;
-      return [u*f[0]+v*l[0],u*f[1]+v*l[1]];
-    };
-    return {handover,view:{center,zoom,yaw,pitch,flatten,wrap},
-      diagram:{x,y,heading:Math.atan2(f[1],f[0]),size:span*.50,left:sensor(p.leftOffset),right:sensor(p.rightOffset),
-        leftFlow:flow(0),rightFlow:flow(2),flipped:f[0]*l[1]-f[1]*l[0]>0,sample:p}};
+    return {handover,view:{center,zoom,yaw,pitch,flatten,wrap},diagram:diagram(x,y,zoom)};
   }
 }

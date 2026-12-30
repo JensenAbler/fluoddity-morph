@@ -29,12 +29,13 @@
 // ============================================================================
 
 #include "common.wgsl"
+#include "hash.wgsl"
 #include "surface.wgsl"
 #include "surfaceTrail.wgsl"
 
 struct CanvasUniforms {
     world : WorldData,
-    // x: frame_count(i)   yzw: reserved
+    // x: frame_count(i)   y: step in base ticks   z: integrated field weight
     flags : vec4f,
 }
 
@@ -152,6 +153,24 @@ fn get_blur(pos: vec2f, diffusion_constant: f32) -> vec4f {
     return (get_can(pos) * K + nc + sc + wc + ec) / (4.0 + K);
 }
 
+// At small steps, normal half-precision rounding can discard the whole
+// decay on every pass. Stochastically round the low 13 mantissa bits before
+// writing rg16float. Each pixel gets independent draws on each update.
+fn round_field(value: vec2f, pixel: vec2u) -> vec2f {
+    let id = pixel.y * textureDimensions(canvas_texture, 0).x + pixel.x;
+    let seed = pcg_hash(id + bitcast<u32>(u.flags.x) * 0x9e3779b9u);
+    let draws = vec2u(seed & 0xffffu, seed >> 16u);
+    let low = vec2u(0x1fffu);
+    let rounded = bitcast<vec2f>((bitcast<vec2u>(value) + (draws & low)) & ~low);
+    // Mobile GPUs can flush subnormals. For faint signals, choose between
+    // zero and the smallest normal with the same expected signed value.
+    let unit = 1.0 / 16384.0;
+    let probability = abs(value) / unit;
+    let keep = (vec2f(draws) + 0.5) / 65536.0 < probability;
+    let faint = select(vec2f(0.0), sign(value) * unit, keep);
+    return select(faint, rounded, abs(value) >= vec2f(unit));
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4f {
     // FRAME 0 IS THE TRAIL CLEAR. This is not bookkeeping -- `reset()` on the
@@ -178,6 +197,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         // Unreachable as written -- the clamp above has a floor of 0.001, so
         // the branch above always wins. Kept because the GLSL keeps it.
         canvas_color = textureSampleLevel(canvas_texture, canvas_sampler, in.uv, 0.0);
+    }
+    if (u.flags.y > 0.0 && u.flags.y < 1.0) {
+        // Integrate exponential decay with the freshly evaluated diffusion
+        // and deposit as sources. The shared weight (1-P^dt)/(1-P) keeps
+        // the steady field independent of step size. Apply it AFTER the
+        // fixed-point sum so small deposits survive even at high refresh.
+        let pixel = vec2u(in.clip.xy);
+        let prior = textureLoad(canvas_texture, vec2i(pixel), 0).xy;
+        let diffusion = TRAIL_PERSISTENCE * (canvas_color.xy - prior);
+        let loss = (1.0 - TRAIL_PERSISTENCE) * prior;
+        let field = prior + u.flags.z * (diffusion + splat_add.xy - loss);
+        let limit = vec2f(CANVAS_VALUE_MAX);
+        return vec4f(round_field(clamp(field, -limit, limit), pixel), 0.0, 0.0);
     }
     // Decay by persistence, THEN add this step's deposits: the order the
     // desktop's separate brush pass gave them, which the presets were tuned

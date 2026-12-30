@@ -195,7 +195,7 @@ class SphereGrid {
     if (field) { probe[offset] = sx; probe[offset+1] = sy; }
   }
 
-  diffuse(h, next, rho, rho2, g, pressure) {
+  diffuse(h, next, rho, rho2, g, pressure, trailKeep, trailMix, densityKeep, densityMix) {
     const { cell, weight, cosine, sine, rho: near } = this;
     for (let i = 0, k = 0; i < SZ; ++i) {
       let x = h[2*i], y = h[2*i+1];
@@ -210,19 +210,19 @@ class SphereGrid {
         }
         near[a] = density;
       }
-      next[2*i] = .938*.2*x;
-      next[2*i+1] = .938*.2*y;
+      next[2*i] = trailKeep*h[2*i] + trailMix*x;
+      next[2*i+1] = trailKeep*h[2*i+1] + trailMix*y;
       const sum = near[0]+near[1]+near[2]+near[3];
-      rho2[i] = .925*.2*(rho[i]+sum);
+      rho2[i] = densityKeep*rho[i] + densityMix*(rho[i]+sum);
       const p = pressure/(1+.15*sum);
       g[2*i] += p*(near[0]-near[1]);
       g[2*i+1] += p*(near[2]-near[3]);
     }
   }
 
-  advance(p, k, vx, vy, next, dep, rho, density) {
+  advance(p, k, vx, vy, next, dep, rho, density, dt) {
     const f = this.origin, g = this.endpoint, q = this.point, r = this.rot;
-    sphereWalk(f, vx, vy, q);
+    sphereWalk(f, vx*dt, vy*dt, q);
     sphereFrame(q.x, q.y, g);
     sphereRotation(f, g, r);
     const u = r.c*vx-r.s*vy, v = r.s*vx+r.c*vy;
@@ -250,7 +250,7 @@ class World{
    }
  }
  random(){let s=this.s;s^=s<<13;s^=s>>>17;s^=s<<5;this.s=s;return (s>>>0)/4294967296}
- step(net,other=net,mix=0,spherical=false,inspect=-1){
+ step(net,other=net,mix=0,spherical=false,inspect=-1,dt=1){
   const globe = spherical ? (sphereGrid ??= new SphereGrid()) : null;
   const a=net.field, b=other.field,h=this.hist,r=this.next,g=this.field,p=this.p,q=this.probe;
   const weights=net.rule,weights2=other.rule;
@@ -266,23 +266,33 @@ class World{
     g[j]=gain*(x-y*rot)+h[j]*trails; g[j+1]=gain*(y+x*rot)+h[j+1]*trails;
   }
   const rho=this.rho,rho2=this.rho2;
+  // One unit is one trained update. Decay compounds over time, while
+  // diffusion spends only dt of the five-point stencil per microstep.
+  // Scale each source by the corresponding loss to preserve equilibrium.
+  const trailDecay=.938**dt, densityDecay=.925**dt;
+  const trailKeep=trailDecay*(1-dt), trailMix=trailDecay*.2*dt;
+  const densityKeep=densityDecay*(1-dt), densityMix=densityDecay*.2*dt;
   if(globe){
-    globe.diffuse(h,r,rho,rho2,g,this.pressure);
+    globe.diffuse(h,r,rho,rho2,g,this.pressure,trailKeep,trailMix,densityKeep,densityMix);
   }else{
     for(let j=0;j<SZ*2;j++){
       let i=j>>1;
-      r[j]=.938*.2*(h[j]+h[i%W?j-2:j]+h[i%W!==DIM?j+2:j]+h[i>=W?j-2*W:j]+h[i<SZ-W?j+2*W:j]);
+      r[j]=trailKeep*h[j]+trailMix*(h[j]+h[i%W?j-2:j]+h[i%W!==DIM?j+2:j]+h[i>=W?j-2*W:j]+h[i<SZ-W?j+2*W:j]);
     }
     if(this.pressure){
       for(let i=0;i<SZ;i++){
         const left=rho[i%W?i-1:i],right=rho[i%W!==DIM?i+1:i],up=rho[i>=W?i-W:i],down=rho[i<SZ-W?i+W:i];
-        rho2[i]=.925*.2*(rho[i]+left+right+up+down);
+        rho2[i]=densityKeep*rho[i]+densityMix*(rho[i]+left+right+up+down);
         let p=this.pressure/(1+.15*(left+right+up+down));
         g[2*i]+=p*(left-right);g[2*i+1]+=p*(up-down);
       }
     }
   }
-  let dep=.062*11*5000/this.n;
+  const dep=(dt===1 ? .062 : 1-trailDecay)*11*5000/this.n;
+  const density=this.pressure ? (dt===1 ? .075 : 1-densityDecay)*5000/this.n : 0;
+  // Velocity stays in world units per full tick, including when we switch
+  // back to ordinary playback. Only displacement is multiplied by dt.
+  const drag=this.drag**dt, force=this.force*((1-drag)/(1-this.drag));
   for(let i=0,k=0;i<this.n;i++,k+=4){
     let x=p[k],y=p[k+1],vx=p[k+2],vy=p[k+3];
     let mag=Math.sqrt(vx*vx+vy*vy);
@@ -328,19 +338,19 @@ class World{
         outputs:new F32([ax,ay,0,0]),
       };
     }
-    let f=this.force*(1+this.spread*(this.tag[i]*2-1));
-    vx=this.drag*vx+f*(ax*fx+ay*fy);
-    vy=this.drag*vy+f*(ax*fy-ay*fx);
+    let f=force*(1+this.spread*(this.tag[i]*2-1));
+    vx=drag*vx+f*(ax*fx+ay*fy);
+    vy=drag*vy+f*(ax*fy-ay*fx);
     if(globe){
-      globe.advance(p,k,vx,vy,r,dep,rho2,this.pressure ? .075*5000/this.n : 0);
+      globe.advance(p,k,vx,vy,r,dep,rho2,density,dt);
       continue;
     }
-    x+=vx;y+=vy;
+    x+=vx*dt;y+=vy*dt;
     if(x>1){x=2-x;vx=-vx}else if(x< -1){x=-2-x;vx=-vx}
     if(y>1){y=2-y;vy=-vy}else if(y< -1){y=-2-y;vy=-vy}
     p[k]=x;p[k+1]=y;p[k+2]=vx;p[k+3]=vy;
     let index=2*((.5*(x+1)*DIM+.5|0)+W*(.5*(y+1)*DIM+.5|0));
-    if(this.pressure)rho2[index>>1]+=.075*5000/this.n;
+    if(this.pressure)rho2[index>>1]+=density;
     r[index]+=dep*vx;r[index+1]+=dep*vy;
   }
   this.rho=rho2;this.rho2=rho;this.hist=r;this.next=h;this.frame++;
@@ -363,7 +373,7 @@ export function createPhysics(key) {
   }
 
   let scratch;
-  function advance(spherical, inspect = -1) {
+  function advance(spherical, inspect = -1, dt = 1) {
     // Evaluate the very next decision at the currently displayed position.
     // Use separate writable buffers and RNG state. The history, density and
     // particle records are read only up to the early return inside World.step.
@@ -396,9 +406,12 @@ export function createPhysics(key) {
     state.gain = 1 - .58*release;
     state.trails = settings.trails + .18*release;
     state.pressure = settings.pressure + .38*release;
-    const snapshot = state.step(source, target, m, spherical, inspect);
+    const snapshot = state.step(source, target, m, spherical, inspect, dt);
     if (probing) return snapshot;
-    if (++elapsed === DURATION) from = to;
+    if (elapsed < DURATION) {
+      elapsed = Math.min(DURATION, elapsed + dt);
+      if (elapsed === DURATION) from = to;
+    }
   }
 
   const palette = new F32(12);
@@ -422,9 +435,10 @@ export function createPhysics(key) {
       elapsed = DURATION;
       world = new World(COUNT,28415 + (++run)*527);
     },
-    step(count, spherical=false) {
+    step(count, spherical=false, timestep=1) {
+      if (!(timestep > 0 && timestep <= 1)) return;
       const n = Math.max(0, count | 0);
-      for (let t = 0; t < n; ++t) advance(spherical);
+      for (let t = 0; t < n; ++t) advance(spherical, -1, timestep);
     },
   };
 }

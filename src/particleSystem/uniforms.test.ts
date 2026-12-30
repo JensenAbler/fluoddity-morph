@@ -213,7 +213,7 @@ test('gravity keeps its sphere normal and accounts for every particle under load
         holdStepStride(stride, slot, true), stride, 12,
       ));
       assert.deepEqual([...data.slice(24, 28)], [0, 0, 1, .625]);
-      assert.deepEqual([...data.slice(28)], [slot === 0 ? 1 : stride, stride, 12, 0]);
+      assert.deepEqual([...data.slice(28,32)], [slot === 0 ? 1 : stride, stride, 12, 0]);
       for (let i = 0; i < dose.length; i += data[28]!) {
         dose[i]! += (i & (data[29]! - 1)) ? data[30]! : 1;
       }
@@ -228,7 +228,8 @@ test('reserved lanes are left zero', () => {
   const base = WORLD_DATA_SIZE / 4;
   const i32 = new Int32Array(packCanvasUniforms(WORLD, 9));
   assert.equal(i32[base], 9, 'flags.x is the frame count');
-  assert.deepEqual([...i32.slice(base + 1, base + 4)], [0, 0, 0], 'flags.yzw must be zero');
+  assert.equal(new Float32Array(i32.buffer)[base+1],1);
+  assert.deepEqual([...i32.slice(base + 2, base + 4)], [0, 0], 'flags.zw must be zero');
 });
 
 test('alignTo rounds up to the next multiple, and leaves exact fits alone', () => {
@@ -288,4 +289,20 @@ test('the camera strengths land in their own lanes, and default to off', () => {
   // different things and a shifted lane would compile and run.
   assert.equal(Math.fround(on[base - 2]!), Math.fround(STRENGTHS.walls));
   assert.equal(on[base - 1], STRENGTHS.trails);
+});
+
+test('Fractional updates share the same clock and preserve decay and confinement over one native tick',()=>{
+  for (const n of [1,16,75,150]) {
+    const dt=1/n;
+    const motion=new Float32Array(packEntityUpdateUniforms(WORLD,[512,512],[1,1],3,null,false,
+      STRENGTHS,undefined,null,1,1,1,0,dt));
+    assert.equal(motion[32],Math.fround(dt));
+    assert.ok(Math.abs((1-motion[33]!)**n-.49)<1e-6);
+    for(const p of [.01,.6,.981,.999]) {
+      const trail=new Float32Array(packCanvasUniforms({...WORLD,trailPersistence:p},3,dt));
+      assert.equal(trail[9],motion[32]);
+      const gain=dt===1 ? 1 : trail[10]!;
+      assert.ok(Math.abs((1-gain*(1-p))**n-p)<1e-6);
+    }
+  }
 });

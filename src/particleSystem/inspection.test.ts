@@ -23,8 +23,9 @@ test('Inspection reads its slot from a private copy of the update uniforms', () 
     null, true, { walls: 0, trails: 0.5 }, undefined, null, 1, 1, 1, slot,
   );
   const bytes = pack(92104);
-  assert.deepEqual(bytes.slice(0, -4), pack(0).slice(0, -4));
-  assert.equal(new Uint32Array(bytes).at(-1), 92104);
+  const expected = new Uint32Array(pack(0));
+  expected[31] = 92104;
+  assert.deepEqual(new Uint32Array(bytes), expected);
 });
 
 test('Inspection leaves no stale values for dead slots and decodes every Fourier lane', () => {

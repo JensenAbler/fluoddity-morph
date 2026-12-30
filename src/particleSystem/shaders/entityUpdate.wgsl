@@ -141,6 +141,7 @@ struct EntityUpdateUniforms {
     // x: this tick's stride, y: stride on extra ticks, z: ticks this frame
     // w: bitcast<u32> particle index, only for inspect_particle
     playback   : vec4f,
+    timing     : vec4f, // native tick duration, fence response, reserved, reserved
 }
 @group(0) @binding(2) var<uniform> u : EntityUpdateUniforms;
 
@@ -161,6 +162,29 @@ struct EntityUpdateUniforms {
 @group(1) @binding(4) var camera_field_texture : texture_2d<f32>;
 
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
+fn step_size() -> f32 { return u.timing.x; }
+
+// For a constant drive F, integrating v' = d*v + F over h ticks gives
+// d^h * v + F * (1-d^h)/(1-d). Re-evaluate F from both sensors on every
+// microstep. The expansion avoids cancellation near unity drag retention.
+fn velocity_step(v: vec2f, d: f32, drive: vec2f, h: f32) -> vec2f {
+    if (d <= 0.0) { return drive; }
+    let loss = 1.0 - d;
+    var gain = h * (1.0 + (1.0 - h) * loss * 0.5);
+    if (abs(loss) >= 0.001) { gain = (1.0 - pow(d, h)) / loss; }
+    return v + gain * (drive - loss * v);
+}
+
+// Hazard rate is the probability per ordinary tick. The probe must use
+// exactly the same threshold as the update for a given index and tick.
+fn step_hazard(config: ConfigData) -> f32 {
+    let risk = cfg_hazard_rate(config);
+    let h = step_size();
+    if (h >= 1.0 || risk >= 1.0 || risk <= 0.0) { return risk; }
+    if (risk < 0.001) { return risk*h*(1.0 + 0.5*(1.0-h)*risk); }
+    return 1.0 - pow(1.0-risk,h);
+}
+
 fn hold_stride() -> u32 {
     return max(1u, u32(u.playback.x));
 }
@@ -1041,7 +1065,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let cohort = select(get_cohort(index, config, arrayLength(&entities)),
                         e_col_params(e).y, strength > 0.0);
     // Hazard Rate == probability each frame that this particle's life ends
-    let hazard_hit = cfg_hazard_rate(config)
+    let hazard_hit = step_hazard(config)
         > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
 
     // frame_count == 0 signals a simulation reset
@@ -1164,17 +1188,25 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // once by `gravity_direction` so they can never disagree about it. Computed
     // further up, because the third channel (Trails) biases the sensor read and
     // so needs it before this point -- see the call there.
-    vel += 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_force(config)) * gravity_dir;
+    let h = step_size();
+    let gravity = 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_force(config)) * gravity_dir;
+    if (h < 1.0) {
+        // Coasting is a decision in the rule's native force units. Apply its
+        // retention over the small interval, leaving velocity in native units.
+        vel = velocity_step(vel_before, select(cfg_drag(config),coast,coasting), force + gravity, h);
+    } else {
+        vel += gravity;
+    }
 
     if (spherical) {
         // Integrate once on S², carrying the heading along the arc. Neither
         // atlas cuts nor chart corners are physical walls or reset points.
-        let delta = vel + strafe * cfg_strafe_power(config)
-                  - (0.01 / sqrt_world_size) * gravity_expand(cfg_gravity_strafe(config)) * strafe_dir;
+        let delta = h * (vel + strafe * cfg_strafe_power(config)
+                  - (0.01 / sqrt_world_size) * gravity_expand(cfg_gravity_strafe(config)) * strafe_dir);
         var point = sphere_step(normal, delta);
         vel = sphere_carry(normal, point, delta, vel);
         if (strafe_field_active() || camera_walls_strength() != 0.0) {
-            let push = get_walls(uv_to_world(sphere_uv(point), canvas_resolution), BC_BOUNCE);
+            let push = h * get_walls(uv_to_world(sphere_uv(point), canvas_resolution), BC_BOUNCE);
             let pushed = sphere_step(point, push);
             vel = sphere_carry(point, pushed, push, vel);
             point = pushed;
@@ -1193,8 +1225,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             let excess = length(back) - radius;
             if (excess > 0.0) {
                 let correction = excess * normalize(back);
-                let fixed_point = sphere_step(point, 0.51 * correction);
-                vel = sphere_transport(point, fixed_point, vel + 0.001 * correction);
+                let fixed_point = sphere_step(point, u.timing.y * correction);
+                vel = sphere_transport(point, fixed_point, vel + (0.001 * h) * correction);
                 point = fixed_point;
             }
         }
@@ -1205,9 +1237,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     // Move: add vel and strafe to pos.
-    pos += vel;
-    pos += strafe * cfg_strafe_power(config);
-    pos += 0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_strafe(config)) * strafe_dir;
+    pos += h * vel;
+    pos += h * (strafe * cfg_strafe_power(config));
+    pos += h * (0.01 / sqrt_world_size * -gravity_expand(cfg_gravity_strafe(config)) * strafe_dir);
 
     // The painted WALLS layer, in the strafe channel: a displacement, not a
     // force, so no rule can resist it and drag never damps it. Applied before
@@ -1222,7 +1254,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     //
     // The gain that used to be here is now inside `get_walls`, folded into the
     // Walls Field Strength preference -- see that function.
-    pos += get_walls(pos, bc);
+    pos += h * get_walls(pos, bc);
 
     // The Shove tool, in the same channel and for the same reasons: a
     // displacement, so drag cannot damp it and no rule can resist a direct push.
@@ -1238,7 +1270,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // leaving the brush relatively stronger at low rates. Nothing here depends
     // on which: this reads one number per sub-step either way. See
     // `shoveCommands.shoveState` for the tuning argument.
-    pos += get_shove(pos);
+    pos += h * get_shove(pos);
 
     // Cohort Fences: hold each particle near its own spawn point, so cohorts
     // stay legible instead of dispersing into each other. A soft wall -- it
@@ -1285,8 +1317,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             // branch is translated. The hard version is kept in the GLSL because
             // it is a genuinely different look, not because it is a fallback;
             // see entity_update.glsl:552-556 to restore it.
-            vel += 0.001 * excess * dir;   // force: accelerate toward home
-            pos += 0.51 * excess * dir;    // strafe: hop most of the way back
+            vel += (0.001 * h) * excess * dir;   // force: accelerate toward home
+            pos += u.timing.y * excess * dir;    // strafe: hop most of the way back
         }
     }
 
@@ -1364,7 +1396,7 @@ fn inspect_particle() {
                      0, base - 1);
     let config = configs[slot];
     // A reset has no Fourier evaluation.
-    if (cfg_hazard_rate(config) > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)))) {
+    if (step_hazard(config) > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)))) {
         return;
     }
     let strength = live_tap(e, base);

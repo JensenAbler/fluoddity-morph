@@ -14,8 +14,6 @@ export class LetterPlayer {
   private target?: Letter;
   private loading = 0;
   private credit = 0;
-  get fraction(): number { return this.credit; }
-  private pendingUpload = false;
   private age = 0;
   private guided?: GuidedPhysics;
   private lastProbe?: { spherical: boolean; sample: InspectSnapshot & { guided: true } };
@@ -108,23 +106,24 @@ export class LetterPlayer {
 
   // A Wild reset starts the original shaders at frame zero. No glyph data,
   // world-space forces, editing layers, or artificial loop enter their update.
-  advance(encoder: GPUCommandEncoder, dt: number, paused: boolean, beforeStep?: () => void): void {
+  advance(encoder: GPUCommandEncoder, dt: number, paused: boolean,
+          inspection?: {steps:number, timestep:number}): void {
     const system = this.system;
     if (!system) return;
     const g = this.guided;
-    if (!paused) this.credit += Math.max(0, Math.min(.08, dt)) * (g ? 60 : 30);
-    const steps = Math.max(this.age === 0 ? 1 : 0, Math.floor(this.credit));
+    if (!inspection && !paused) this.credit += Math.max(0, Math.min(.08, dt)) * (g ? 60 : 30);
+    const steps = Math.max(this.age === 0 ? 1 : 0, inspection?.steps ?? Math.floor(this.credit));
     if (steps < 1) return;
-    this.credit = Math.max(0, this.credit - steps);
-    beforeStep?.();
+    if (!inspection) this.credit = Math.max(0, this.credit - steps);
+    const timestep = inspection?.timestep ?? 1;
     this.age += steps;
     if (!g) {
       system.physicsSteps = steps;
-      system.runFrame(encoder);
+      system.runFrame(encoder,null,undefined,timestep);
       return;
     }
     this.lastProbe = undefined;
-    g.step(steps, system.spherical);
+    g.step(steps, system.spherical, timestep);
     // Entity layout in common.wgsl. The training grids use a downward Y axis.
     // Signal encodes velocity and a stable highlight for the Studio color wheel.
     const v = this.upload, p = g.p, tag = g.tag, ramp = g.ramp;
@@ -140,15 +139,6 @@ export class LetterPlayer {
       v[k+6] = hue + .105 * (.8*vx+.6*vy) / (.001 + Math.hypot(vx,vy)) + (tag[i]! > .94 ? .24 : 0);
       v[k+7] = 0;
     }
-    // During inspection the open encoder still has to display and snapshot
-    // the old positions. queue.writeBuffer would otherwise overtake that copy.
-    this.pendingUpload = true;
-    if (!beforeStep) this.flushUpload();
-  }
-
-  flushUpload(): void {
-    if (!this.pendingUpload || !this.system) return;
-    this.device.queue.writeBuffer(this.system.entityBufferForRendering(), 0, this.upload);
-    this.pendingUpload = false;
+    this.device.queue.writeBuffer(system.entityBufferForRendering(), 0, v);
   }
 }
