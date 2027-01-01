@@ -7,8 +7,10 @@ body.fm-immersive #particle-inspect {z-index:995}
  background:rgba(14,18,29,.82);border:1px solid #c7dcff38;box-shadow:0 6px 22px #0004;
  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-sizing:border-box
 }
-#particle-inspect .inspect-tools {top:calc(40px + env(safe-area-inset-top,0px));display:flex;border-radius:24px;align-items:center;padding:3px;gap:2px;pointer-events:auto;white-space:nowrap}
+#particle-inspect .inspect-tools {top:calc(40px + env(safe-area-inset-top,0px));display:flex;border-radius:24px;align-items:center;padding:3px;gap:2px;pointer-events:auto;white-space:nowrap;transition:opacity 400ms ease}
 body.fm-immersive #particle-inspect .inspect-tools {top:calc(15px + env(safe-area-inset-top,0px))}
+/* Come and go with the full screen button. Keyboard focus keeps them up. */
+body.fm-immersive.fm-controls-idle #particle-inspect .inspect-tools:not(:has(:focus-visible)) {opacity:0;pointer-events:none}
 #particle-inspect button {border:0;font:inherit;font-weight:540;letter-spacing:0;color:#f5f8ff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;gap:7px;min-height:38px;border-radius:22px;touch-action:manipulation;background:transparent}
 #particle-inspect button svg {flex:none}
 #particle-inspect #inspect {background:#ffffff12}
@@ -16,13 +18,13 @@ body.fm-immersive #particle-inspect .inspect-tools {top:calc(15px + env(safe-are
 #particle-inspect #inspect-attachment {min-width:66px;padding:0 9px;color:#d6e5f5}
 #particle-inspect #inspect-attachment:disabled {opacity:.5;cursor:default}
 #particle-inspect[data-attached=false] #inspect-attachment {background:#bdf9ee1a;color:#a5f7eb;box-shadow:inset 0 0 0 1px #bdf9ee4a}
-#particle-inspect .inspect-tools button:nth-child(n+4){padding:0;width:38px}
+#particle-inspect .inspect-tools button:nth-child(n+3){padding:0;width:38px}
 #particle-inspect button:hover {background-color:#ffffff20}
 #particle-inspect button:focus-visible {outline:2px solid #acdbff;outline-offset:1px}
 #particle-inspect #inspect[aria-pressed=true] {background:#bdf9ee;color:#0d2726}
 #particle-inspect #inspect[aria-pressed=true] svg {color:inherit}
-#particle-inspect button[aria-pressed=false]:nth-child(4) {opacity:.55}
-#particle-inspect button[aria-pressed=true]:nth-child(4) {color:#a5f7eb}
+#particle-inspect button[aria-pressed=false]:nth-child(3) {opacity:.55}
+#particle-inspect button[aria-pressed=true]:nth-child(3) {color:#a5f7eb}
 #particle-inspect aside {
  bottom:calc(68px + env(safe-area-inset-bottom,0px));width:min(396px,94vw);
  border-radius:17px;padding:12px 16px;line-height:1.4;font-variant-numeric:tabular-nums

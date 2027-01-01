@@ -4,7 +4,6 @@ import type { ParticleSystem } from './particleSystem/particleSystem.ts';
 import { FollowLens, pickVisible, smooth, type Scene } from './inspectLens.ts';
 import type { InspectionView } from './camera/cameraUniforms.ts';
 import { drawInspectDiagram, type InspectHit } from './inspectDiagram.ts';
-import { createInspectRules } from './inspectRules.ts';
 import './inspect.css';
 
 const scope = '<circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1.6"/>';
@@ -37,8 +36,13 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   const label=root.querySelector<HTMLElement>('.inspect-detail span')!;
   const live=root.querySelector('output')!;
   const key=root.querySelector<HTMLElement>('.inspect-key')!;
-  const rules=createInspectRules(bus);
-  ui.append(rules.button);
+  // These controls fade with the corner buttons (ui/immersive.ts). The tap that
+  // wakes them must not also press one, even if the browser aims its click late.
+  let pressedHere=false;
+  window.addEventListener('pointerdown',e=>{pressedHere=ui.contains(e.target as Node);},{capture:true,passive:true});
+  ui.addEventListener('click',e=>{
+    if(e.detail>0 && !pressedHere){e.stopPropagation();e.preventDefault();}
+  },true);
   function control(text:string,path:string,visible=false) {
     const b=document.createElement('button');
     b.type='button'; b.title=text; b.setAttribute('aria-label',text);
@@ -251,7 +255,7 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
       if(searchSeconds>5 && !pending){
         put(name,'No live particle yet');
         put(meta,'');
-        put(label,'Start playback or choose a rule.');
+        put(label,'Start playback or try another creature.');
         put(live,'');
         key.hidden=true;
         if (waiting>2) clearTarget();
@@ -316,7 +320,6 @@ export function createInspector(bus:Orchestrator, source:HTMLCanvasElement) {
   }
   function update(status:Status,hidden:boolean) {
     lastFrame=status;
-    rules.update(status);
     if(paused!==status.paused){
       paused=status.paused;
       freeze.innerHTML=icon(paused?play:pause);

@@ -50,15 +50,49 @@ async function check(mode) {
     const frame=()=>ui.getAttribute('data-frame');
     const monitor=()=>page.waitForFunction(()=>document.querySelector('#particle-inspect')?.dataset.nodes==='18');
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    // The controls keep the corner buttons' hours: gone, up on a touch, gone.
+    // A tap on the spot where they are hidden wakes them and presses nothing.
+    const tools=()=>ui.locator('.inspect-tools').evaluate(el=>getComputedStyle(el).opacity);
+    const faded=()=>page.waitForFunction(()=>['.inspect-tools','[data-immersive-exit]'].every(s=>getComputedStyle(document.querySelector(s)).opacity==='0'));
+    const awake=()=>page.waitForFunction(()=>['.inspect-tools','[data-immersive-exit]'].every(s=>getComputedStyle(document.querySelector(s)).opacity==='1'));
+    let side=0;
+    const press=async target=>{await page.mouse.move(20+(side^=1),300);await target.click();};
+    if(!await page.evaluate(()=>document.body.classList.contains('fm-immersive')))await page.keyboard.press('i');
+    await faded();
     await capture('off');
-    await page.locator('#inspect').click();
+    const spot=await page.locator('#inspect').boundingBox();
+    const at=[spot.x+spot.width/2,spot.y+spot.height/2];
+    if(phone)await page.touchscreen.tap(...at);else await page.mouse.move(...at);
+    await awake();
+    assert.equal(await page.locator('#inspect').getAttribute('aria-pressed'),'false');
+    assert.equal(await ui.locator('.inspect-tools button:visible').count(),1);
+    await capture('awake');
+    await faded();
+    console.log('Controls fade',await tools());
+    await press(page.locator('#inspect'));
+    assert.equal(await page.locator('#inspect').getAttribute('aria-pressed'),'true');
+    assert.equal(await ui.locator('.inspect-tools button:visible').count(),5);
+    const fit=await ui.locator('.inspect-tools').boundingBox();
+    assert.ok(fit.x>=0 && fit.x+fit.width<=page.viewportSize().width+1);
+    await capture('tools');
+    if(process.env.CONTROLS_ONLY){
+      // No live particle needed, so this also runs on a slow software GPU.
+      await faded();
+      assert.ok(await ui.locator('aside').isVisible());
+      await capture('faded');
+      await press(page.locator('#inspect'));
+      assert.equal(await page.locator('#inspect').getAttribute('aria-pressed'),'false');
+      assert.equal(errors.length,0);
+      console.log(mode,'controls OK');
+      return;
+    }
     await monitor();
     const start=await frame();
     console.log('Before zoom',await page.locator('#app').boundingBox());
     await page.waitForFunction(f=>document.querySelector('#particle-inspect').dataset.frame!==f,start);
     console.log(mode,await values(),await frame(),await ui.getAttribute('data-zoom'));
     await page.waitForFunction(()=>Number(document.querySelector('#particle-inspect').dataset.timestep)<.081);
-    await ui.getByRole('button',{name:'Detach',exact:true}).click();
+    await press(ui.getByRole('button',{name:'Detach',exact:true}));
     assert.equal(await ui.getAttribute('data-attached'),'false');
     const timing=await ui.evaluate(async el=>{
       const samples=[], data=window.inspectCheck;
@@ -82,11 +116,11 @@ async function check(mode) {
     const bounds=await ui.locator('.inspect-tools').boundingBox();
     assert.ok(bounds.x>=0 && bounds.x+bounds.width<=page.viewportSize().width+1);
     await capture('detached');
-    await ui.getByRole('button',{name:'Pause',exact:true}).click();
+    await press(ui.getByRole('button',{name:'Pause',exact:true}));
     await page.waitForFunction(()=>document.querySelector('#particle-inspect [aria-label="Play"]'));
     await capture('on');
     console.log('Surface',await page.locator('#app').evaluate(c=>[getComputedStyle(c).background, c.width,c.height]));
-    await ui.getByRole('button',{name:'Hide neural network'}).click();
+    await press(ui.getByRole('button',{name:'Hide neural network'}));
     await page.waitForFunction(()=>document.querySelector('#particle-inspect')?.dataset.nodes==='0');
     const old=await ui.getAttribute('data-particle');
     const still=await page.evaluate(()=>window.inspectCheck.ticks);
@@ -116,7 +150,7 @@ async function check(mode) {
     await page.waitForFunction(last=>document.querySelector('#particle-inspect').dataset.particle!==last,old,{timeout:12000});
     assert.equal(await ui.getAttribute('data-attached'),'false');
     assert.equal(await page.evaluate(()=>window.inspectCheck.camera.join(',')),timing.at(-1).camera);
-    await ui.getByRole('button',{name:'Attach',exact:true}).click();
+    await press(ui.getByRole('button',{name:'Attach',exact:true}));
     assert.equal(await ui.getAttribute('data-attached'),'true');
     await page.waitForFunction(()=>Number(document.querySelector('#particle-inspect').dataset.glide)<1);
     const glide=Number(await ui.getAttribute('data-glide'));
@@ -125,25 +159,15 @@ async function check(mode) {
     console.log('Followed',await ui.getAttribute('data-particle'),'via',glide);
     assert.equal(await page.evaluate(()=>window.inspectCheck.ticks),still);
     await capture('follow');
-    await ui.getByRole('button',{name:'Show neural network'}).click();
+    await press(ui.getByRole('button',{name:'Show neural network'}));
     await monitor();
     const first=await ui.getAttribute('data-particle');
-    await ui.getByRole('button',{name:'Follow another particle'}).click();
+    await press(ui.getByRole('button',{name:'Follow another particle'}));
     await page.waitForFunction(f=>document.querySelector('#particle-inspect').dataset.particle!==f,first);
-    await ui.getByRole('button',{name:'Play',exact:true}).click();
-    if(phone){
-      await page.locator('#inspect-rule').click();
-      const picker=page.locator('#inspect-rule-picker');
-      await picker.waitFor({state:'visible'});
-      console.log('Rules',await picker.locator('.choices button').count());
-      await picker.getByRole('searchbox').fill('Indigo Flame');
-      await capture('rules');
-      await picker.locator('.choices button').first().click();
-      await picker.waitFor({state:'hidden'});
-      await monitor();
-      console.log('Switched to Indigo Flame');
-    }
-    await page.locator('#inspect').click();
+    await press(ui.getByRole('button',{name:'Play',exact:true}));
+    await faded();
+    await capture('faded');
+    await press(page.locator('#inspect'));
     await ui.locator('canvas').waitFor({state:'hidden'});
     assert.equal(await page.locator('#inspect').getAttribute('aria-pressed'),'false');
     await page.waitForFunction(()=>window.inspectCheck.frames.at(-1)[1]===1);

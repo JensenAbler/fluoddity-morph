@@ -27,10 +27,12 @@
 
 const STYLE_ID = 'fm-immersive-style';
 const CLASS = 'fm-immersive';
+/** On <body> while the corner buttons are faded, so the Inspect controls fade with them. */
+const IDLE_CLASS = 'fm-controls-idle';
 const IDLE_MS = 2500;
 
 const STYLE = `
-body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]):not([data-audio-help]):not([data-inspect-ui]):not(#inspect-rule-picker) { display: none !important; }
+body.${CLASS} > *:not(canvas):not([data-immersive-exit]):not([data-immersive-marks]):not([data-explore-map]):not([data-audio-help]):not([data-inspect-ui]) { display: none !important; }
 /* In flat mode the backdrop receives the touch. Keep the gesture here
    even when the finger moves. Normal panel scrolling resumes on exit. */
 body.${CLASS} { touch-action: none; }
@@ -234,7 +236,7 @@ export class Immersive {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onActivity = (): void => this.wake();
   private readonly onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && this.active && !document.querySelector('#inspect-rule-picker[open], #particle-inspect.tracking')) {
+    if (e.key === 'Escape' && this.active && !document.querySelector('#particle-inspect.tracking')) {
       e.preventDefault();
       this.exit();
     }
@@ -253,7 +255,7 @@ export class Immersive {
   private gestureArmed = false;
   private readonly onGesture = (e: Event): void => {
     // Fullscreen must not spend the speaker button's user activation.
-    if (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help], [data-inspect-ui], #inspect-rule-picker')) return;
+    if (e.target instanceof Element && e.target.closest('[data-sound-toggle], [data-audio-help], [data-inspect-ui]')) return;
     if (e instanceof KeyboardEvent && e.code === 'KeyU') return;
     // Escape is the way OUT; it must never be the thing that goes fullscreen.
     if (e instanceof KeyboardEvent && e.key === 'Escape') return;
@@ -290,6 +292,7 @@ export class Immersive {
       // display:none straight to faded, so there is no fade-out to see.
       this.exitButton?.classList.add('fm-idle');
       this.marks?.classList.add('fm-idle');
+      document.body.classList.add(IDLE_CLASS);
     } else {
       this.wake();
     }
@@ -353,7 +356,7 @@ export class Immersive {
   exit(): void {
     if (!this.active) return;
     this.active = false;
-    document.body.classList.remove(CLASS);
+    document.body.classList.remove(CLASS, IDLE_CLASS);
     window.removeEventListener('pointermove', this.onActivity, true);
     window.removeEventListener('pointerdown', this.onActivity, true);
     window.removeEventListener('touchstart', this.onActivity);
@@ -390,6 +393,7 @@ export class Immersive {
     const m = this.marks;
     b.classList.remove('fm-idle');
     m?.classList.remove('fm-idle');
+    document.body.classList.remove(IDLE_CLASS);
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.quiet();
     this.showAbout();
@@ -397,6 +401,7 @@ export class Immersive {
     this.idleTimer = setTimeout(() => {
       b.classList.add('fm-idle');
       m?.classList.add('fm-idle');
+      document.body.classList.add(IDLE_CLASS);
       this.quiet();
     }, IDLE_MS);
   }
